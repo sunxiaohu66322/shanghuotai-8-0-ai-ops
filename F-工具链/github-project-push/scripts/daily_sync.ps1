@@ -100,14 +100,20 @@ foreach ($k in $keys) {
   }
   $sw.Stop()
   $text = ($out | Out-String)
-  # 取最后一段 JSON 回执
+  # 取最后一段 JSON 回执。**必须是括号平衡提取**：sync.ps1 的回执是 ConvertTo-Json
+  # 的多行美化输出，按「单行以 { 开头」去抓只能拿到第一行的 '{'，于是每次都误判成失败。
   $receipt = $null
-  for ($i = $out.Count - 1; $i -ge 0; $i--) {
-    $ln = [string]$out[$i]
-    if ($ln.TrimStart().StartsWith('{')) {
-      try { $receipt = $ln | ConvertFrom-Json; break } catch {}
+  try {
+    $end = $text.LastIndexOf('}')
+    if ($end -ge 0) {
+      $depth = 0
+      for ($i = $end; $i -ge 0; $i--) {
+        $ch = $text[$i]
+        if ($ch -eq '}') { $depth++ }
+        elseif ($ch -eq '{') { $depth--; if ($depth -eq 0) { $receipt = $text.Substring($i, $end - $i + 1) | ConvertFrom-Json; break } }
+      }
     }
-  }
+  } catch { $receipt = $null }
   $tag = if ($receipt) { $receipt.tag } else { '' }
   $skipped = if ($receipt) { [bool]$receipt.skipped } else { $false }
   $okFlag = if ($receipt) { [bool]$receipt.ok } else { $false }

@@ -8,6 +8,16 @@
 > 注：`raw.githubusercontent.com` 有 CDN 缓存，刚推完的几分钟内可能读到上一版；
 > 想确认最新版，请看仓库根本文件的**网页渲染**或 `/tags` 页（实时），或 `git show <tag>`。
 
+## v11 · 2026-11-28 23:19:03 +08:00 · 每日自动同步 2026-11-28
+
+- 标签：`v11` ｜ 基线 commit（上一版）：`0d9b97fb8` ｜ 密钥终检：**0 命中** ｜ 纳入 **1296** 文件 / 排除 **1306**
+- 本版有意义的改动 **4** 项（A 新增 / M 修改 / D 删除 / R 改名）：
+  - `D` `F-工具链/github-project-push/logs/daily-20261128.jsonl`
+  - `D` `F-工具链/github-project-push/logs/daily-20261128.log`
+  - `M` `F-工具链/github-project-push/scripts/daily_sync.ps1`
+  - `M` `F-工具链/github-project-push/scripts/sync.ps1`
+- 本版提交 SHA：`git rev-parse v11`；改动记录同步维护在 `VERSIONS.md` 与仓库 tags 页。
+
 ## v10 · 2026-11-28 23:15:47 +08:00 · 每日自动同步 2026-11-28
 
 - 标签：`v10` ｜ 基线 commit（上一版）：`f5299c091` ｜ 密钥终检：**0 命中** ｜ 纳入 **1295** 文件 / 排除 **1306**

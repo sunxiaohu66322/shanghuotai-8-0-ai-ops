@@ -123,6 +123,8 @@ foreach ($f in @(Get-ChildItem -LiteralPath $assemble -Recurse -File -Force)) {
   # 本机运行态登记表 / state 绝不进仓库：sync 成功后会回写 registry.json，
   # 若收录，则每次都被判「有改动」→ 无限刷版本。这是版本化系统的第二个命门。
   if ($rel -match 'github-project-push/registry\.json$' -or $rel -match 'github-project-push/state/') { continue }
+  # 每日自动同步的日志 / 状态：每天都会新增一个文件，收录进仓库 = 每天必判「有改动」→ 无限刷版本。
+  if ($rel -match 'github-project-push/logs/') { continue }
   $desired[$rel] = $f.FullName
 }
 if (Test-Path -LiteralPath $rootDocs) {
