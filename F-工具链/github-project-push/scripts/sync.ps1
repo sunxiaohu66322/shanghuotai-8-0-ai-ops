@@ -128,6 +128,27 @@ foreach ($f in @(Get-ChildItem -LiteralPath $assemble -Recurse -File -Force)) {
 if (Test-Path -LiteralPath $rootDocs) {
   foreach ($f in @(Get-ChildItem -LiteralPath $rootDocs -File -Force)) { $desired[$f.Name] = $f.FullName }
 }
+# ---------- 5b. 防呆：顶层目录必须符合清单 dest 首段 ----------
+# 2026-11-14 的 v8 事故：整仓 1294 文件被套进一层 "0/"，远端结构全毁且不易察觉。
+# 判据：清单里每个 sources[].dest 的首段，必须原样出现在本次组装结果的顶层；
+# 缺任意一个 = 组装路径被整体位移，立即中止，绝不推上去。
+if (Test-Path -LiteralPath $manifest) {
+  try {
+    $mj = Get-Content -LiteralPath $manifest -Raw -Encoding UTF8 | ConvertFrom-Json
+    $expectTops = @($mj.sources | Where-Object { $_.dest } | ForEach-Object { (([string]$_.dest) -split '[\\/]')[0] } | Where-Object { $_ } | Sort-Object -Unique)
+    if ($expectTops.Count -gt 0) {
+      $actualTops = @($desired.Keys | ForEach-Object { ([string]$_ -split '/')[0] } | Sort-Object -Unique)
+      $missingTops = @($expectTops | Where-Object { $actualTops -notcontains $_ })
+      if ($missingTops.Count -gt 0) {
+        Fail ("组装结果顶层目录与清单不符，已中止（疑似整仓被套了一层目录）。缺：{0}；实际顶层：{1}" -f ($missingTops -join ' / '), ($actualTops -join ' / '))
+      }
+      Write-Step "顶层校验 PASS：$($expectTops.Count) 个期望目录全部就位"
+    }
+  } catch {
+    if ("$($_.Exception.Message)" -match '\[sync\]\[ABORT\]') { throw }
+    Write-Step "顶层校验跳过（清单解析失败：$($_.Exception.Message)）"
+  }
+}
 foreach ($f in @(Get-ChildItem -LiteralPath $wt -Recurse -File -Force)) {
   $rel = $f.FullName.Substring($wt.Length).TrimStart('\','/') -replace '\\','/'
   if ($rel.StartsWith('.git/')) { continue }
