@@ -65,6 +65,65 @@ def icon_path() -> Path | None:
     return None
 
 
+def ensure_on_primary(win) -> None:
+    """把窗口拉回主屏可见区域（2026-12-06 主人报「双击了启动不了」的根因修复）。
+
+    多显示器下 Windows 会把新窗口放到「前台程序所在的那块屏」。当时 Chrome 在副屏，
+    上货台就被最大化开到 DISPLAY2（物理 1912,217 / 1936x1015），主屏一个窗口都没有，
+    表现出来就是「点了没反应、根本启动不了」。这里在 show() 之后校正一次：
+    只要窗口没有完整落在主屏工作区内，就居中到主屏。
+    """
+    try:
+        from PyQt6.QtWidgets import QApplication
+
+        scr = QApplication.primaryScreen()
+        if scr is None:
+            return
+        avail = scr.availableGeometry()
+        fg = win.frameGeometry()
+        if avail.contains(fg):
+            return
+        fg.moveCenter(avail.center())
+        win.move(fg.topLeft())
+    except Exception:                              # noqa: BLE001
+        pass
+
+
+def loading_tip():
+    """启动提示窗：MainWindow 构造期间屏幕上先有个东西。
+
+    2026-12-06 主人反馈「双击了根本启动不了」——实测窗口构造要读商品库
+    （1400+ 商品 / 8 万张图），没提示时屏幕上黑着，看起来就是启动失败。
+    """
+    try:
+        from PyQt6.QtCore import Qt as _Q
+        from PyQt6.QtWidgets import QApplication, QLabel, QVBoxLayout, QWidget
+
+        app = QApplication.instance()
+        w = QWidget(None, _Q.WindowType.SplashScreen | _Q.WindowType.FramelessWindowHint)
+        w.setStyleSheet("background:#12161f;border:1px solid #33405c;border-radius:8px;")
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(30, 22, 30, 22)
+        t1 = QLabel("上货台 正在载入…")
+        t1.setStyleSheet("color:#eaf0ff;font-size:15px;font-weight:600;")
+        t2 = QLabel("正在读商品库（1400+ 商品 / 8 万张图），请稍等十几秒")
+        t2.setStyleSheet("color:#93a2c4;font-size:11.5px;")
+        lay.addWidget(t1)
+        lay.addWidget(t2)
+        w.adjustSize()
+        if app is not None:
+            scr = app.primaryScreen()
+            if scr is not None:
+                g = scr.availableGeometry()
+                w.move(g.center().x() - w.width() // 2,
+                       g.center().y() - w.height() // 2)
+        w.show()
+        app.processEvents() if app is not None else None
+        return w
+    except Exception:                              # noqa: BLE001
+        return None
+
+
 def main() -> int:
     from PyQt6.QtGui import QIcon
     from PyQt6.QtWidgets import QApplication
@@ -109,9 +168,17 @@ def main() -> int:
         app.setWindowIcon(QIcon(str(ic)))
     app.setStyleSheet(theme.STYLE)
 
+    tip = loading_tip()
     win = MainWindow()
     win.resize(theme.DEFAULT_W, theme.DEFAULT_H)
     win.show()
+    ensure_on_primary(win)
+    if tip is not None:
+        try:
+            tip.close()
+            tip.deleteLater()
+        except Exception:                          # noqa: BLE001
+            pass
     try:
         crashguard.beat("主窗口已显示，等待用户操作")
     except Exception:                              # noqa: BLE001

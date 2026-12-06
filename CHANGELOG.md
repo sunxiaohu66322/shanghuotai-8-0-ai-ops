@@ -1,4 +1,4 @@
-# 版本变更记录（CHANGELOG）
+﻿# 版本变更记录（CHANGELOG）
 
 > 本仓库由 `github-project-push` 版本化同步维护。**每次同步 = 远端历史之上的一个新 commit + 一个 tag**。
 > 第三方 AI / 协作者：从最新一条往下读，就能看到这套系统每一次改了什么、为什么改、改动落在哪些文件。
@@ -7,6 +7,19 @@
 > 本文件与 `VERSIONS.md` 自身的更新不重复计入下面的改动清单。
 > 注：`raw.githubusercontent.com` 有 CDN 缓存，刚推完的几分钟内可能读到上一版；
 > 想确认最新版，请看仓库根本文件的**网页渲染**或 `/tags` 页（实时），或 `git show <tag>`。
+
+## v12 · 2026-12-06 17:44:27 +08:00 · 启动修复：窗口强制回主屏 + 商品库/4.9首屏查询延后(89.75s->8.54s) + v3.db 补 ix_v3_image_ocr_iid 索引 + 启动提示窗
+
+- 标签：`v12` ｜ 基线 commit（上一版）：`27c214bf4` ｜ 密钥终检：**0 命中** ｜ 纳入 **1298** 文件 / 排除 **1322**
+- 本版有意义的改动 **7** 项（A 新增 / M 修改 / D 删除 / R 改名）：
+  - `M` `A-桌面主程序/app/boot.py`
+  - `M` `A-桌面主程序/app/ui/tab_lab.py`
+  - `M` `A-桌面主程序/app/ui/wall.py`
+  - `M` `F-工具链/github-project-push/scripts/daily_sync.ps1`
+  - `M` `F-工具链/github-project-push/scripts/push.ps1`
+  - `M` `F-工具链/github-project-push/scripts/register.ps1`
+  - `M` `F-工具链/github-project-push/scripts/sync.ps1`
+- 本版提交 SHA：`git rev-parse v12`；改动记录同步维护在 `VERSIONS.md` 与仓库 tags 页。
 
 ## v11 · 2026-11-28 23:19:03 +08:00 · 每日自动同步 2026-11-28
 

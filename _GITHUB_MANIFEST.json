@@ -1,127 +1,127 @@
-{
-  "tool": "github-project-push",
-  "generated_at": "2026-11-28T23:18:51.9213781+08:00",
-  "owner": "sunxiaohu66322",
-  "repo": "shanghuotai-8-0-ai-ops",
-  "visibility": "public",
-  "staging_path": "D:\\DSH_Cache\\cache\\tmp\\ghpush-asm-shanghuotai-8-0-ai-ops-20261128-231811",
-  "included_files": 1296,
-  "included_bytes": 126003131,
-  "skipped_files": 1306,
-  "skipped_reasons": {
-    "dir-prefix:_验_": 1,
-    "name:config.json": 1,
-    "dir-prefix:_改_": 1,
-    "dir:profile": 214,
-    "dir-prefix:_backup": 34,
-    "dir-prefix:_svc": 1,
-    "ext:.rar": 1,
-    "ext:.7z": 1,
-    "dir:.cache": 3,
-    "dir-prefix:chrome-profile": 691,
-    "name:shops.json": 1,
-    "dir-prefix:_probe": 16,
-    "ext:.sqlite3": 1,
-    "dir-prefix:_统_": 2,
-    "dir-prefix:_bak": 6,
-    "name:login-state-snapshot": 1,
-    "name:bak": 187,
-    "dir:__pycache__": 135,
-    "dir:.codegraph": 2,
-    "dir-prefix:_check": 3,
-    "dir-prefix:_探_": 1,
-    "dir-prefix:_open": 1,
-    "dir-prefix:_obs_": 1,
-    "dir-prefix:_扫_": 1
-  },
-  "secret_hits": 0,
-  "scanned_text_files": 832,
-  "dry_run": true,
-  "sources": [
-    {
-      "path": "G:\\Users\\Administrator\\Documents\\deepseek-harness\\default-workspace\\上货台\\app",
-      "dest": "A-桌面主程序/app",
-      "is_dir": true
-    },
-    {
-      "path": "G:\\Users\\Administrator\\Documents\\deepseek-harness\\default-workspace\\上货台\\docs",
-      "dest": "A-桌面主程序/docs",
-      "is_dir": true
-    },
-    {
-      "path": "G:\\Users\\Administrator\\Documents\\deepseek-harness\\default-workspace\\上货台\\hooks",
-      "dest": "A-桌面主程序/hooks",
-      "is_dir": true
-    },
-    {
-      "path": "G:\\Users\\Administrator\\Documents\\deepseek-harness\\default-workspace\\微信小店自建上货台",
-      "dest": "B-微信小店适配器",
-      "is_dir": true
-    },
-    {
-      "path": "G:\\Users\\Administrator\\Documents\\deepseek-harness\\default-workspace\\抖店研究",
-      "dest": "C-抖店研究与规则库",
-      "is_dir": true
-    },
-    {
-      "path": "G:\\Users\\Administrator\\Documents\\deepseek-harness\\default-workspace\\上货台7.0调查-20261109",
-      "dest": "D-调查报告与交付证据",
-      "is_dir": true
-    },
-    {
-      "path": "G:\\Users\\Administrator\\Documents\\deepseek-harness\\default-workspace\\上货台7.0-P0-20261109\\dev\\ops",
-      "dest": "E-P0开发副本参考/ops",
-      "is_dir": true
-    },
-    {
-      "path": "G:\\Users\\Administrator\\Documents\\deepseek-harness\\default-workspace\\taobao-picker\\server\\v3",
-      "dest": "G-后端适配器/v3",
-      "is_dir": true
-    },
-    {
-      "path": "I:\\DSHHome\\skills\\github-project-push",
-      "dest": "F-工具链/github-project-push",
-      "is_dir": true
-    },
-    {
-      "path": "G:\\Users\\Administrator\\Documents\\deepseek-harness\\default-workspace\\上货台\\run.pyw",
-      "dest": "A-桌面主程序/run.pyw",
-      "is_dir": false
-    },
-    {
-      "path": "G:\\Users\\Administrator\\Documents\\deepseek-harness\\default-workspace\\上货台\\打包.cmd",
-      "dest": "A-桌面主程序/打包.cmd",
-      "is_dir": false
-    },
-    {
-      "path": "G:\\Users\\Administrator\\Documents\\deepseek-harness\\default-workspace\\上货台\\上货台.spec",
-      "dest": "A-桌面主程序/上货台.spec",
-      "is_dir": false
-    },
-    {
-      "path": "G:\\Users\\Administrator\\Documents\\deepseek-harness\\default-workspace\\上货台\\说明.md",
-      "dest": "A-桌面主程序/说明.md",
-      "is_dir": false
-    },
-    {
-      "path": "G:\\Users\\Administrator\\Documents\\deepseek-harness\\default-workspace\\上货台\\launch_collect_browser.py",
-      "dest": "A-桌面主程序/launch_collect_browser.py",
-      "is_dir": false
-    },
-    {
-      "path": "G:\\Users\\Administrator\\Documents\\deepseek-harness\\default-workspace\\上货台\\tests_selftest.py",
-      "dest": "A-桌面主程序/tests_selftest.py",
-      "is_dir": false
-    },
-    {
-      "path": "G:\\Users\\Administrator\\Documents\\deepseek-harness\\default-workspace\\上货台\\tests_ops_sync.py",
-      "dest": "A-桌面主程序/tests_ops_sync.py",
-      "is_dir": false
-    },
-    {
-      "path": "G:\\Users\\Administrator\\Documents\\deepseek-harness\\default-workspace\\上货台7.0-P0-20261109\\.gitignore",
-      "dest": "E-P0开发副本参考/gitignore.txt",
-      "is_dir": false
-    }
-  ]
+﻿{
+    "tool":  "github-project-push",
+    "generated_at":  "2026-12-06T17:44:22.6448477+08:00",
+    "owner":  "sunxiaohu66322",
+    "repo":  "shanghuotai-8-0-ai-ops",
+    "visibility":  "public",
+    "staging_path":  "D:\\DSH_Cache\\cache\\tmp\\ghpush-asm-shanghuotai-8-0-ai-ops-20261206-174228",
+    "included_files":  1298,
+    "included_bytes":  126021242,
+    "skipped_files":  1322,
+    "skipped_reasons":  {
+                            "dir:__pycache__":  135,
+                            "name:login-state-snapshot":  1,
+                            "dir-prefix:_svc":  1,
+                            "dir-prefix:_obs_":  1,
+                            "dir-prefix:_统_":  2,
+                            "dir-prefix:_验_":  1,
+                            "dir-prefix:_probe":  16,
+                            "name:config.json":  1,
+                            "dir:.cache":  3,
+                            "dir-prefix:chrome-profile":  691,
+                            "ext:.rar":  1,
+                            "dir-prefix:_backup":  34,
+                            "dir:profile":  214,
+                            "dir-prefix:_改_":  1,
+                            "dir-prefix:_open":  1,
+                            "dir-prefix:_check":  3,
+                            "ext:.7z":  1,
+                            "dir-prefix:_探_":  1,
+                            "name:shops.json":  1,
+                            "ext:.sqlite3":  1,
+                            "dir-prefix:_bak":  6,
+                            "name:bak":  203,
+                            "dir:.codegraph":  2,
+                            "dir-prefix:_扫_":  1
+                        },
+    "secret_hits":  0,
+    "scanned_text_files":  832,
+    "dry_run":  true,
+    "sources":  [
+                    {
+                        "path":  "G:\\Users\\Administrator\\Documents\\deepseek-harness\\default-workspace\\上货台\\app",
+                        "dest":  "A-桌面主程序/app",
+                        "is_dir":  true
+                    },
+                    {
+                        "path":  "G:\\Users\\Administrator\\Documents\\deepseek-harness\\default-workspace\\上货台\\docs",
+                        "dest":  "A-桌面主程序/docs",
+                        "is_dir":  true
+                    },
+                    {
+                        "path":  "G:\\Users\\Administrator\\Documents\\deepseek-harness\\default-workspace\\上货台\\hooks",
+                        "dest":  "A-桌面主程序/hooks",
+                        "is_dir":  true
+                    },
+                    {
+                        "path":  "G:\\Users\\Administrator\\Documents\\deepseek-harness\\default-workspace\\微信小店自建上货台",
+                        "dest":  "B-微信小店适配器",
+                        "is_dir":  true
+                    },
+                    {
+                        "path":  "G:\\Users\\Administrator\\Documents\\deepseek-harness\\default-workspace\\抖店研究",
+                        "dest":  "C-抖店研究与规则库",
+                        "is_dir":  true
+                    },
+                    {
+                        "path":  "G:\\Users\\Administrator\\Documents\\deepseek-harness\\default-workspace\\上货台7.0调查-20261109",
+                        "dest":  "D-调查报告与交付证据",
+                        "is_dir":  true
+                    },
+                    {
+                        "path":  "G:\\Users\\Administrator\\Documents\\deepseek-harness\\default-workspace\\上货台7.0-P0-20261109\\dev\\ops",
+                        "dest":  "E-P0开发副本参考/ops",
+                        "is_dir":  true
+                    },
+                    {
+                        "path":  "G:\\Users\\Administrator\\Documents\\deepseek-harness\\default-workspace\\taobao-picker\\server\\v3",
+                        "dest":  "G-后端适配器/v3",
+                        "is_dir":  true
+                    },
+                    {
+                        "path":  "I:\\DSHHome\\skills\\github-project-push",
+                        "dest":  "F-工具链/github-project-push",
+                        "is_dir":  true
+                    },
+                    {
+                        "path":  "G:\\Users\\Administrator\\Documents\\deepseek-harness\\default-workspace\\上货台\\run.pyw",
+                        "dest":  "A-桌面主程序/run.pyw",
+                        "is_dir":  false
+                    },
+                    {
+                        "path":  "G:\\Users\\Administrator\\Documents\\deepseek-harness\\default-workspace\\上货台\\打包.cmd",
+                        "dest":  "A-桌面主程序/打包.cmd",
+                        "is_dir":  false
+                    },
+                    {
+                        "path":  "G:\\Users\\Administrator\\Documents\\deepseek-harness\\default-workspace\\上货台\\上货台.spec",
+                        "dest":  "A-桌面主程序/上货台.spec",
+                        "is_dir":  false
+                    },
+                    {
+                        "path":  "G:\\Users\\Administrator\\Documents\\deepseek-harness\\default-workspace\\上货台\\说明.md",
+                        "dest":  "A-桌面主程序/说明.md",
+                        "is_dir":  false
+                    },
+                    {
+                        "path":  "G:\\Users\\Administrator\\Documents\\deepseek-harness\\default-workspace\\上货台\\launch_collect_browser.py",
+                        "dest":  "A-桌面主程序/launch_collect_browser.py",
+                        "is_dir":  false
+                    },
+                    {
+                        "path":  "G:\\Users\\Administrator\\Documents\\deepseek-harness\\default-workspace\\上货台\\tests_selftest.py",
+                        "dest":  "A-桌面主程序/tests_selftest.py",
+                        "is_dir":  false
+                    },
+                    {
+                        "path":  "G:\\Users\\Administrator\\Documents\\deepseek-harness\\default-workspace\\上货台\\tests_ops_sync.py",
+                        "dest":  "A-桌面主程序/tests_ops_sync.py",
+                        "is_dir":  false
+                    },
+                    {
+                        "path":  "G:\\Users\\Administrator\\Documents\\deepseek-harness\\default-workspace\\上货台7.0-P0-20261109\\.gitignore",
+                        "dest":  "E-P0开发副本参考/gitignore.txt",
+                        "is_dir":  false
+                    }
+                ]
 }

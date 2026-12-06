@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
   github-project-push · 主执行脚本
   在独立 staging 副本里做「排除 → 脱敏终检 → 建仓 → 提交 → 推送 → 回读」。

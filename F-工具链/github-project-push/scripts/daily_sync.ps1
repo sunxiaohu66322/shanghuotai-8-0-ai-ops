@@ -1,4 +1,4 @@
-#Requires -Version 7.0
+﻿#Requires -Version 7.0
 <#
   github-project-push · daily_sync.ps1（每日自动版本化同步）
   ------------------------------------------------------------------
@@ -52,8 +52,16 @@ $rc = 0
 if (-not (Test-Path -LiteralPath $syncScript)) { Log "缺 sync.ps1：$syncScript"; LogEvent @{ ev='fail'; reason='no_sync_script' }; exit 3 }
 if (-not (Test-Path -LiteralPath $registry)) { Log "缺登记表：$registry"; LogEvent @{ ev='fail'; reason='no_registry' }; exit 3 }
 
-$auth = (& gh auth status 2>&1 | Out-String)
-if ($LASTEXITCODE -ne 0 -or $auth -notmatch 'Logged in') {
+# 登录态检查带重试：2026-11-29 实测 gh auth status 会偶发误报 "token in keyring is invalid"
+# （同一分钟内连打 3 次全 OK、同一 token 直接打 /user 也 200）。每天只跑一次的任务，
+# 一次误报等于这一天白跑，所以重试 3 次、间隔 5 秒；三次都失败才判真未登录。
+$auth = ''
+for ($i = 1; $i -le 3; $i++) {
+  $auth = (& gh auth status 2>&1 | Out-String)
+  if ($LASTEXITCODE -eq 0 -and $auth -match 'Logged in' -and $auth -notmatch 'invalid') { break }
+  if ($i -lt 3) { Log "登录态检查未通过（第 $i 次），5 秒后重试"; Start-Sleep -Seconds 5 }
+}
+if ($auth -notmatch 'Logged in' -or $auth -match 'invalid') {
   Log '前置失败：gh 未登录或令牌失效（去知识库《GitHub Token 总表.md》取有效 token，再 gh auth login --with-token）'
   LogEvent @{ ev = 'fail'; reason = 'gh_auth_invalid'; detail = ($auth -replace '\s+', ' ').Trim().Substring(0, [Math]::Min(200, ($auth -replace '\s+',' ').Trim().Length)) }
   exit 3

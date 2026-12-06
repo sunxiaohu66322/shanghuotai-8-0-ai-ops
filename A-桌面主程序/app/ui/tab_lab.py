@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import os
 
-from PyQt6.QtCore import QThread, Qt, pyqtSignal
+from PyQt6.QtCore import QThread, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QPixmap
 from PyQt6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog,
@@ -80,7 +80,9 @@ class LabStepTab(QWidget):
         self.cur: dict | None = None
         self.worker: LabWorker | None = None
         self._build()
-        self.refresh()
+        # ★ 2026-12-06：构造时同步查 v3.db（8 万张图分组）会拖住启动，窗口迟迟不出现。
+        #   改成让事件循环先跑起来再刷新，界面先可见、数据随后填。
+        QTimer.singleShot(0, self.refresh)
 
     # ------------------------------------------------------------ 界面
     def _build(self):

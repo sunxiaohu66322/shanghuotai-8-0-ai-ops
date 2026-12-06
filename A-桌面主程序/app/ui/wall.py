@@ -998,7 +998,12 @@ class WallPage(QWidget):
         self.setStyleSheet(QSS)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self._build()
-        self.reload()
+        # ★ 2026-12-06 主人报「双击了根本启动不了」的根因修复：
+        #   这条首次 reload 现在要跑 ~90 秒（1438 商品 × 83314 张图 × 8 个逐行子查询，
+        #   v3_image_ocr 上缺 image_id 索引），而 boot 是「MainWindow() 构造完才 show()」，
+        #   于是这 90 秒里屏幕上什么都没有，看起来就是启动失败。
+        #   改成先让窗口画出来，再排一次加载：界面立刻可见，数据随后填上。
+        QTimer.singleShot(0, self.reload)
 
     # ---------------- UI
     def _build(self):

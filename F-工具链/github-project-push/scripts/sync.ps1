@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
   github-project-push · sync.ps1（版本化增量同步）
   ------------------------------------------------------------------
@@ -22,7 +22,15 @@ param(
   [switch]$Force
 )
 
-$ErrorActionPreference = 'Stop'
+# PowerShell 5.1 会把原生程序（git/gh）写到 stderr 的 **warning** 当成终止错误
+# （NativeCommandError: "in the working copy of ..., LF will be replaced by CRLF"），
+# 配合 Stop 会让整轮同步在 git add 处直接崩 —— 2026-12-05 实测（页面用 5.1 调起）。
+# 改成 Continue：错误交给每处的 $LASTEXITCODE 检查与 Fail() 显式判定。
+$ErrorActionPreference = 'Continue'
+
+# 输出编码固定 UTF-8：stdout 被重定向（GUI / 管道）时 PowerShell 默认用系统 ANSI(GBK)，
+# 中文日志在界面上会全成乱码 —— 2026-11-28 实测。
+try { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false) } catch {}
 
 function Write-Step($m) { Write-Host "[sync] $m" }
 function Fail($m) { throw "[sync][ABORT] $m" }
@@ -49,14 +57,108 @@ $url = "https://github.com/$full.git"
 $wt = $p.work_tree
 $manifest = $p.manifest
 $rootDocs = $p.root_docs
+# ---------- 1b. 委托给 ghpush 引擎（全量源码型项目） ----------
+# 2026-12-04：全量源码仓（writerx-hermes-full / douyin-kb-full / dsh-toolbox / bizhen-fanben）
+# 不走 manifest 快照那套，改由 D:\DSH_Cache\backup\ghpush\watch.py 全量铺树 + 版本化推送。
+# 登记表里 engine="ghpush" + target="<target 名>" 即启用；页面的「一键上传」照样能用。
+if ("$($p.engine)" -eq 'ghpush') {
+  $target = "$($p.target)"
+  if (-not $target) { $target = $key }
+  $ghpushDir = 'D:\DSH_Cache\backup\ghpush'
+  $watch = Join-Path $ghpushDir 'watch.py'
+  $py = 'F:\pyenvs\douyin\Scripts\python.exe'
+  if (-not (Test-Path -LiteralPath $watch)) { Fail "ghpush 引擎缺失：$watch" }
+  if (-not (Test-Path -LiteralPath $py)) { Fail "python 缺失：$py" }
+  Write-Step "引擎 = ghpush（全量源码）· 目标 = $target"
+
+  $stage = "$($p.work_tree)"
+  if (-not $stage) { $stage = Join-Path (Join-Path $ghpushDir 'repos') $target }
+  $stateFile = Join-Path $ghpushDir 'state.json'
+
+  function Get-TargetState([string]$file, [string]$name) {
+    if (-not (Test-Path -LiteralPath $file)) { return $null }
+    try {
+      $st = Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json
+      return $st.$name
+    } catch { return $null }
+  }
+  function Get-MaxTag([string]$dir) {
+    $max = 0
+    if (Test-Path -LiteralPath $dir) {
+      foreach ($tg in @(& git -C $dir tag --list 'v*' 2>$null)) {
+        if ("$tg" -match '^v(\d+)$') { $v = [int]$Matches[1]; if ($v -gt $max) { $max = $v } }
+      }
+    }
+    return $max
+  }
+
+  $before = Get-TargetState $stateFile $target
+  $beforeSha = if ($before) { "$($before.sha)" } else { '' }
+
+  if ($DryRun) {
+    & $py $watch --dry-run $target
+    $code = $LASTEXITCODE
+    if ($code -ne 0) { Fail "ghpush 预检失败，退出码 $code" }
+    $would = "v$((Get-MaxTag $stage) + 1)"
+    $files = if ($before) { [int]$before.files } else { 0 }
+    Write-Step "ghpush 预检完成（会出 $would）"
+    [pscustomobject]@{
+      dry_run = $true; engine = 'ghpush'; repo = $full; ok = $true
+      would_be_tag = $would; included_files = $files; skipped_files = 0; secret_hits = 0
+    } | ConvertTo-Json -Compress
+    return
+  }
+
+  & $py $watch $target
+  $code = $LASTEXITCODE
+  if ($code -ne 0) { Fail "ghpush 同步失败，退出码 $code（详见 D:\DSH_Cache\backup\ghpush\logs\）" }
+
+  $after = Get-TargetState $stateFile $target
+  $sha = if ($after) { "$($after.sha)" } else { '' }
+  $tag = "v$(Get-MaxTag $stage)"
+
+  if (-not $sha -or $sha -eq $beforeSha) {
+    Write-Step "ghpush 无实质改动（指纹未变）"
+    [pscustomobject]@{
+      ok = $true; skipped = $true; engine = 'ghpush'; repo = $full
+      tag = $tag; reason = '没有新改动（指纹未变）'; secret_hits = 0
+    } | ConvertTo-Json -Compress
+    return
+  }
+
+  $remote = ''
+  try {
+    $line = @(& git -C $stage ls-remote origin 'refs/heads/main' 2>$null) | Select-Object -First 1
+    if ($line) { $remote = ("$line" -split "\s+")[0].Trim() }
+  } catch {}
+  $headMatch = ($remote -ne '' -and $remote -eq $sha)
+
+  Write-Step "ghpush 同步完成：$tag $($sha.Substring(0,[Math]::Min(8,$sha.Length))) · 远端 HEAD=$(if($headMatch){'一致'}else{"不一致($remote)"})"
+  [pscustomobject]@{
+    ok = $true; skipped = $false; engine = 'ghpush'; repo = $full
+    tag = $tag; sha = $sha; head_match = $headMatch; secret_hits = 0
+    remote_head = $remote
+    reason = if ($headMatch) { '' } else { "远端 HEAD 与本地不一致：$remote vs $sha" }
+  } | ConvertTo-Json -Compress
+  return
+}
+
 if (-not (Test-Path -LiteralPath $manifest)) { Fail "清单不存在：$manifest" }
 Write-Step "项目 = $key → $full（工作树 $wt）"
 
 # ---------- 2. 前置实测 ----------
 & git --version 2>&1 | Out-Null; if ($LASTEXITCODE -ne 0) { Fail 'git 不可用' }
 & gh --version 2>&1 | Out-Null;  if ($LASTEXITCODE -ne 0) { Fail 'gh 不可用' }
-$auth = (& gh auth status 2>&1 | Out-String)
-if ($LASTEXITCODE -ne 0 -or $auth -notmatch 'Logged in') { Fail "gh 未登录：`n$auth" }
+# 登录态检查带重试：2026-11-29 实测 gh auth status 会偶发误报 "token in keyring is invalid"
+# （同一分钟内连续 3 次调用全部 OK，同一 token 直接打 /user 也 200）。一次误报就把整轮同步废掉，
+# 所以这里重试 3 次、间隔 3 秒；三次都失败才判真未登录。
+$auth = ''
+for ($i = 1; $i -le 3; $i++) {
+  $auth = (& gh auth status 2>&1 | Out-String)
+  if ($LASTEXITCODE -eq 0 -and $auth -match 'Logged in' -and $auth -notmatch 'invalid') { break }
+  if ($i -lt 3) { Write-Step "登录态检查未通过（第 $i 次），3 秒后重试…"; Start-Sleep -Seconds 3 }
+}
+if ($auth -notmatch 'Logged in' -or $auth -match 'invalid') { Fail "gh 未登录（已重试 3 次）：`n$auth" }
 & gh repo view $full --json name 2>&1 | Out-Null
 $repoExists = ($LASTEXITCODE -eq 0)
 
@@ -100,7 +202,13 @@ $parentSha = (& git -C $wt rev-parse HEAD 2>&1 | Out-String).Trim()
 Write-Step "基线 commit = $($parentSha.Substring(0, [math]::Min(9, $parentSha.Length)))"
 
 # ---------- 5. 组装：复用 push.ps1 -DryRun（排除 / 脱敏 / 密钥终检） ----------
-$assemble = Join-Path $env:TEMP ("ghpush-asm-$($p.name)-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+# 注意：$env:TEMP 可能被磁盘守护设成 8.3 短路径（如 D:\DSH_CA~1\...），
+# 而 Get-ChildItem 返回的 FullName 是长路径 —— 直接 Substring 算相对路径会错位，
+# 触发「顶层目录与清单不符」的假报警（2026-12-05 实测 rel 变成 2\_GITHUB_MANIFEST.json）。
+# 所以先把 TEMP 规范化成长路径再用。
+$tempRoot = $env:TEMP
+try { $tempRoot = (Get-Item -LiteralPath $env:TEMP -Force).FullName } catch {}
+$assemble = Join-Path $tempRoot ("ghpush-asm-$($p.name)-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 Write-Step "组装 → $assemble（复用 push.ps1 -DryRun）"
 $asmJson = ''
 try {
