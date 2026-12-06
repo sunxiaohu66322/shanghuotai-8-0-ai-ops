@@ -3037,6 +3037,29 @@ def v3_image_ocr_counts(pack_code: str = "", pids: list | None = None) -> dict:
     return _wrap(_do)
 
 
+def v3_fine_stop() -> dict:
+    """请求停止正在跑的精筛（协作式：主循环在下一件开头退出）。
+
+    2026-12-06 主人要求：第 3 步原来没有停止按钮，跑起来只能杀进程。
+    已判完的件都是逐件 commit 的，停止不丢结果。
+    """
+    try:
+        from v3 import flow                    # noqa: PLC0415
+    except Exception:                          # noqa: BLE001
+        try:
+            import flow                        # noqa: PLC0415
+        except Exception as e:                 # noqa: BLE001
+            return {"ok": False, "error": "%s: %s" % (type(e).__name__, e)}
+    fn = getattr(flow, "request_stop", None)
+    if fn is None:
+        return {"ok": False, "error": "后端没有 request_stop（版本过旧）"}
+    try:
+        fn()
+        return {"ok": True}
+    except Exception as e:                     # noqa: BLE001
+        return {"ok": False, "error": "%s: %s" % (type(e).__name__, e)}
+
+
 def v3_fine_stream(pack_code: str = "", pids: list | None = None,
                    with_images: bool = True, with_detail: bool = True,
                    limit: int = 0, on_event=None,

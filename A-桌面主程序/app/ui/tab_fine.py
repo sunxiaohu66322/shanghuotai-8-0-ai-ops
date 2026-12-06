@@ -434,6 +434,13 @@ class FineStepTab(StepTab):
         self.btn_run.clicked.connect(self._run)
         bar.addWidget(self.btn_run)
 
+        self.btn_stop = QPushButton("■ 停止")
+        self.btn_stop.setObjectName("FineGhost")
+        self.btn_stop.setToolTip("中途停止：当前这一件判完就停，已判结果全部保留")
+        self.btn_stop.setEnabled(False)
+        self.btn_stop.clicked.connect(self._stop)
+        bar.addWidget(self.btn_stop)
+
         # ★ 2026-10-27 主人要求：「最好是有一个勾选多少个项目，就筛选勾选的这种选项」
         self.btn_run_pick = QPushButton("▶ 筛选勾选 0 件")
         self.btn_run_pick.setToolTip("只筛表格里**打了勾**的那些商品。\n"
@@ -1095,6 +1102,7 @@ class FineStepTab(StepTab):
         self.btn_run.setEnabled(False)
         self.btn_run_pick.setEnabled(False)
         self.btn_release.setEnabled(False)
+        self.btn_stop.setEnabled(True)
         self.pb.setVisible(True)
         nmax = len(targets) if not lim else min(lim, len(targets))
         self.pb.setRange(0, nmax if nmax else 100)
@@ -1106,6 +1114,19 @@ class FineStepTab(StepTab):
         self.worker.ev.connect(self._apply_event)
         self.worker.done.connect(self._done)
         self.worker.start()
+
+    def _stop(self):
+        """停止跑批。后端是协作式的：当前这件判完就退，已判结果全部保留。"""
+        fn = getattr(bridge, "v3_fine_stop", None)
+        if fn is None:
+            self.log("⚠ 这个 bridge 版本没有停止接口，只能等它跑完")
+            return
+        r = fn() or {}
+        if r.get("ok"):
+            self.btn_stop.setEnabled(False)
+            self.log("■ 已发出停止指令：当前这一件判完就停，已判结果全部保留")
+        else:
+            self.log("⚠ 停止没生效：%s" % (r.get("error") or "未知原因"))
 
     def _log_header(self, wi: bool, wd: bool, lim: int, wa: bool = True,
                     picked: bool = False, n_target: int = 0):
@@ -1248,6 +1269,7 @@ class FineStepTab(StepTab):
     def _done(self, r: dict):
         self.btn_run.setEnabled(True)
         self.btn_release.setEnabled(True)
+        self.btn_stop.setEnabled(False)
         if not r.get("ok"):
             self.pb.setRange(0, 100)
             self.pb.setValue(0)

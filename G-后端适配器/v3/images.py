@@ -1054,7 +1054,8 @@ def _save_ocr(conn: sqlite3.Connection, img: dict, state: str, n_seg: int,
         mark = ("OCR:命中(%s)" % "/".join(words_hit[:4])) if words_hit \
             else ("OCR:干净(%d段)" % n_seg)
     elif state == "unreadable":
-        mark = "OCR:不可读"
+        _e = (error or "").replace("\n", " ").strip()
+        mark = "OCR:不可读" + (("(%s)" % _e[:60]) if _e else "")
     else:
         mark = ""                        # 失败不留标记 → 下次还会重试
     row = conn.execute("SELECT note FROM v3_image WHERE image_id=?", (iid,)).fetchone()
@@ -1168,6 +1169,7 @@ def ocr_product(conn: sqlite3.Connection, pid: int, max_images: int = 0,
         if r.get("text"):
             by_role.setdefault(i["role"], []).append(r["text"])
     out["texts"] = {k: " ".join(v)[:MAX_FULL_TEXT] for k, v in by_role.items()}
+    out["fail_ratio"] = round(out["failed"] / max(1, out["images"]), 2) if out["images"] else 0.0
     out["seconds"] = round(time.time() - t0, 1)
     return out
 

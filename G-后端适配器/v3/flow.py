@@ -41,6 +41,28 @@ STATUS_LABEL = {
 }
 
 
+# ============================================================
+# 停止开关（2026-12-06 主人要求：第 3 步要能中途停）
+#   界面点「停止」→ request_stop()；主循环在下一件开头看到标志就收尾退出。
+#   已经判完的件都是逐件 commit 的，停止不丢结果。
+# ============================================================
+import threading
+
+_STOP = threading.Event()
+
+
+def request_stop() -> None:
+    _STOP.set()
+
+
+def clear_stop() -> None:
+    _STOP.clear()
+
+
+def stop_requested() -> bool:
+    return _STOP.is_set()
+
+
 def conn() -> sqlite3.Connection:
     c = store.connect()
     store.init(c)
@@ -566,6 +588,7 @@ def fine_screen(c: sqlite3.Connection, pids: Iterable[int] | None = None,
         通过必须有正向证据：有详情图或有描述，且图片层/定位层没有 block。
     """
     t_start = time.time()
+    _STOP.clear()          # 每轮开始先复位：上一轮的停止不该掐掉这一轮
     log = finelog.FineLog()          # 先开日志文件：后面每个事件都往它落一行
     MAX_LINES = 500
     lines: list[str] = []
@@ -748,6 +771,12 @@ def fine_screen(c: sqlite3.Connection, pids: Iterable[int] | None = None,
     pos_meta: dict = {"enabled": False}   # 最后一轮的定位层摘要（引擎/配置状态给界面看）
     rows: list[dict] = []          # 界面「证据」列：通过的也要能看到证据，不能只给拦下的
     for idx, p in enumerate(items, 1):
+        if _STOP.is_set():
+            stat["stopped"] = True
+            stat["stopped_at"] = idx - 1
+            emit({"stage": "stopped", "processed": idx - 1, "total": total_n,
+                  "title": "已停止：处理到第 %d/%d 件，已判结果全部保留" % (idx - 1, total_n)})
+            break
         t_item = time.time()
         pid = p["product_id"]
         stat["products"] += 1
@@ -856,12 +885,17 @@ def fine_screen(c: sqlite3.Connection, pids: Iterable[int] | None = None,
         # ---------------- 图片层 ----------------
         img_hits: list[dict] = []
         img_texts: dict[str, str] = {}
+        img_evidence_bad = False
         if with_images and word_set is not None:
             try:
                 r = images.ocr_product(c, pid, max_images=max_images_per_product,
                                        force=force_ocr, words=word_set)
                 img_hits = r.get("hits") or []
                 img_texts = r.get("texts") or {}
+                # ★ 2026-12-06：整件图都读不出字 = 证据没拿到，不是「图上没文字」。
+                _n_img = int(r.get("images") or 0)
+                _n_ok = int(r.get("ocr_done") or 0) + int(r.get("cached") or 0)
+                img_evidence_bad = bool(_n_img and _n_ok == 0)
                 stat["images_total"] += int(r.get("images") or 0)
                 stat["images_downloaded"] += int(r.get("downloaded") or 0)
                 stat["images_ocr"] += int(r.get("ocr_done") or 0)
@@ -928,6 +962,7 @@ def fine_screen(c: sqlite3.Connection, pids: Iterable[int] | None = None,
         #   规则层从此只负责「把证据摆出来」，生死由 AI 判 —— 因为关键词永远判不了
         #   「标题里出现'拍单号'到底是刷单暗示，还是详情页里的售后凭证模板」这类语义题。
         #   两条除外（机器事实，不问 AI）：同款标题重复、主图完全相同。
+        _had_pending = any(r.get("level") == "pending" for r in reasons)
         ai_res = None
         # 机器事实，不问 AI：同款标题/主图重复 + 拼多多品牌黑标（主人明确要屏蔽的）。
         # 少了这条，AI 判官会把规则层 block 降级成 signal，黑标货就被放过去了。
@@ -988,12 +1023,12 @@ def fine_screen(c: sqlite3.Connection, pids: Iterable[int] | None = None,
         #   图片层整层被跳过时，每件商品都会「零命中」—— 那是没跑，不是干净。
         #   旧实现在这种情况下照样判 passed，于是 18 件「全部通过」。
         #   现在：只要图片层被跳过，本件一律落 pending（证据未就绪），并在理由里写清缺什么。
-        if with_images and img_layer.get("skipped"):
-            reasons.append({"code": "image_layer_skipped", "level": "warn",
+        if with_images and (img_layer.get("skipped") or img_evidence_bad):
+            reasons.append({"code": "image_layer_skipped", "level": "pending",
                             "layer": "image",
-                            "msg": "图片检测未执行（%s）—— 只记线索，不挂起等人工；"
-                                   "由 AI 按现有证据判 pass/block"
-                                   % (img_layer.get("reason") or "引擎不可用")})
+                            "msg": "图片层没有有效证据（%s）—— 本件不判通过，"
+                                   "等引擎恢复后重判"
+                                   % (img_layer.get("reason") or "全部图都读不出字（引擎异常）")})
         blocks = [r for r in reasons if r["level"] == "block"]
         pends = [r for r in reasons if r["level"] == "pending"]
         if ai_res and ai_res.get("ok"):
@@ -1010,7 +1045,13 @@ def fine_screen(c: sqlite3.Connection, pids: Iterable[int] | None = None,
                 if av == "block":
                     verdict, new_status = "blocked", "blocked"
                 elif av == "pass":
-                    verdict, new_status = "passed", "fine_screened"
+                    if _had_pending:
+                        verdict, new_status = "pending", "pending"
+                        reasons.append({"code": "evidence_missing", "level": "info",
+                                        "layer": "system",
+                                        "msg": "AI 建议放行，但关键证据缺失 —— 判待补，不判通过"})
+                    else:
+                        verdict, new_status = "passed", "fine_screened"
                 else:
                     _conf = int(ai_res.get("confidence") or 0)
                     if _conf < 30:
