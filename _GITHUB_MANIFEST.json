@@ -1,15 +1,15 @@
 ﻿{
     "tool":  "github-project-push",
-    "generated_at":  "2026-12-06T20:24:10.3586663+08:00",
+    "generated_at":  "2026-12-07T07:39:05.3057919+08:00",
     "owner":  "sunxiaohu66322",
     "repo":  "shanghuotai-8-0-ai-ops",
     "visibility":  "public",
-    "staging_path":  "D:\\DSH_Cache\\cache\\tmp\\ghpush-asm-shanghuotai-8-0-ai-ops-20261206-202229",
-    "included_files":  1298,
-    "included_bytes":  126049352,
-    "skipped_files":  1322,
+    "staging_path":  "D:\\DSH_Cache\\cache\\tmp\\ghpush-asm-shanghuotai-8-0-ai-ops-20261207-073726",
+    "included_files":  1299,
+    "included_bytes":  126075200,
+    "skipped_files":  1323,
     "skipped_reasons":  {
-                            "dir:__pycache__":  135,
+                            "dir:__pycache__":  136,
                             "name:login-state-snapshot":  1,
                             "dir-prefix:_svc":  1,
                             "dir-prefix:_obs_":  1,
@@ -35,7 +35,7 @@
                             "dir-prefix:_扫_":  1
                         },
     "secret_hits":  0,
-    "scanned_text_files":  832,
+    "scanned_text_files":  833,
     "dry_run":  true,
     "sources":  [
                     {

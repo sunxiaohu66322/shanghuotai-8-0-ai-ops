@@ -527,7 +527,9 @@ def fine_screen(c: sqlite3.Connection, pids: Iterable[int] | None = None,
                 with_ai: bool = True,
                 with_fetch: bool | None = None, fetch_limit: int = 0,
                 fetch_gap: float = 0.8, fetch_port: int = 0,
-                fetch_host: str = "", fetch_force: bool = False) -> dict:
+                fetch_host: str = "", fetch_force: bool = False,
+                prefetch_workers: int = 0, prefetch_threads: int = 2,
+                prefetch_cap=None) -> dict:
     """精筛：文本规则 + **图片层** + **详情层**，三层结论合成一次判定。
 
     ── 上限口径（2026-10-22 改：默认全量，不再有隐形名额）──────────────
@@ -767,11 +769,42 @@ def fine_screen(c: sqlite3.Connection, pids: Iterable[int] | None = None,
                        " WHERE role='main' AND content_sha256<>''"):
         seen_h.setdefault(r["content_sha256"], r["product_id"])
 
+    # ---------------- 并行预读图（2026-12-07，实测 2.5 倍） ----------------
+    #   为什么放在判定之前：PP-OCR 是小模型，单张 160ms，瓶颈在「一张一停」。
+    #   在 Xeon 16C/32T 上实测：单进程 4.49 张/秒；8 进程 × 2 线程 11.07 张/秒；
+    #   而 DirectML 走 GPU 只有 1.77 张/秒（小张量，kernel 启动开销吃掉全部收益）。
+    #   先并行读完写进 v3_image_ocr，主循环里 ocr_image 全部命中缓存 —— 判定逻辑一行没改。
+    if with_images and prefetch_workers and word_set is not None:
+        try:
+            from . import ocr_batch as _ob          # noqa: PLC0415
+            _bpids = [int(x["product_id"]) for x in items]
+            emit({"stage": "ocr_batch_pre", "total": len(_bpids),
+                  "title": "先并行把图读完（%d 进程 × %d 线程），再逐件判定"
+                           % (int(prefetch_workers), int(prefetch_threads))})
+            _rb = _ob.run(
+                c, pids=_bpids,
+                cap=(prefetch_cap if prefetch_cap is not None
+                     else int(max_images_per_product or 0)),
+                workers=int(prefetch_workers), threads=int(prefetch_threads),
+                force=bool(force_ocr),
+                progress=emit, should_stop=lambda: _STOP.is_set(),
+                server_dir=os.path.dirname(os.path.dirname(os.path.abspath(images.__file__))),
+                jian=images.JIAN_TU)
+            stat["ocr_batch"] = _rb
+            img_layer["batch"] = {k: _rb.get(k) for k in
+                                  ("planned", "done", "ok_images", "failed", "reused",
+                                   "seconds", "stopped", "workers", "threads")}
+            if _rb.get("stopped"):
+                stat["stopped"] = True
+        except Exception as e:                       # noqa: BLE001
+            emit({"stage": "warn", "msg": "并行预读没跑成（%s: %s）—— 退回逐张串行读，"
+                                          "结果一样只是慢" % (type(e).__name__, str(e)[:120])})
+
     passed, blocked, pending, dups = [], [], [], []
     pos_meta: dict = {"enabled": False}   # 最后一轮的定位层摘要（引擎/配置状态给界面看）
     rows: list[dict] = []          # 界面「证据」列：通过的也要能看到证据，不能只给拦下的
     for idx, p in enumerate(items, 1):
-        if _STOP.is_set():
+        if _STOP.is_set() or stat.get("stopped"):
             stat["stopped"] = True
             stat["stopped_at"] = idx - 1
             emit({"stage": "stopped", "processed": idx - 1, "total": total_n,
@@ -888,8 +921,13 @@ def fine_screen(c: sqlite3.Connection, pids: Iterable[int] | None = None,
         img_evidence_bad = False
         if with_images and word_set is not None:
             try:
+                # ★ 2026-12-07：并行预读已经把图读完了，主循环不能再 force 一遍 ——
+                #   否则等于把 600 张图 OCR 两次（实测：预读 46s + 主循环 205s = 251s，
+                #   比串行的 204s 还慢）。预读成功时这里一律走缓存。
+                _prefetched = bool((img_layer.get("batch") or {}).get("done"))
                 r = images.ocr_product(c, pid, max_images=max_images_per_product,
-                                       force=force_ocr, words=word_set)
+                                       force=(bool(force_ocr) and not _prefetched),
+                                       words=word_set)
                 img_hits = r.get("hits") or []
                 img_texts = r.get("texts") or {}
                 # ★ 2026-12-06：整件图都读不出字 = 证据没拿到，不是「图上没文字」。

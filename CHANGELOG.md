@@ -8,6 +8,18 @@
 > 注：`raw.githubusercontent.com` 有 CDN 缓存，刚推完的几分钟内可能读到上一版；
 > 想确认最新版，请看仓库根本文件的**网页渲染**或 `/tags` 页（实时），或 `git show <tag>`。
 
+## v14 · 2026-12-07 07:39:10 +08:00 · 3.0 OCR: 新增并行读图(16x1实测4.2倍,判定一致)+sha去重; 修force_ocr重复OCR/terminate卡26s/词表内层重建; 实测DirectML慢2.5倍故不用GPU
+
+- 标签：`v14` ｜ 基线 commit（上一版）：`95560480b` ｜ 密钥终检：**0 命中** ｜ 纳入 **1299** 文件 / 排除 **1323**
+- 本版有意义的改动 **6** 项（A 新增 / M 修改 / D 删除 / R 改名）：
+  - `M` `A-桌面主程序/app/bridge.py`
+  - `M` `A-桌面主程序/app/ui/tab_fine.py`
+  - `M` `B-微信小店适配器/data/overview.json`
+  - `M` `G-后端适配器/v3/flow.py`
+  - `M` `G-后端适配器/v3/images.py`
+  - `A` `G-后端适配器/v3/ocr_batch.py`
+- 本版提交 SHA：`git rev-parse v14`；改动记录同步维护在 `VERSIONS.md` 与仓库 tags 页。
+
 ## v13 · 2026-12-06 20:24:16 +08:00 · 3.0精筛：新增停止按钮与协作式停止；图片层无有效证据改判pending；AI放行前校验证据；OCR异常写进note；作废36件零证据判定
 
 - 标签：`v13` ｜ 基线 commit（上一版）：`ad6d8cef6` ｜ 密钥终检：**0 命中** ｜ 纳入 **1298** 文件 / 排除 **1322**

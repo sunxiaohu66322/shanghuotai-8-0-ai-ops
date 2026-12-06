@@ -3064,7 +3064,8 @@ def v3_fine_stream(pack_code: str = "", pids: list | None = None,
                    with_images: bool = True, with_detail: bool = True,
                    limit: int = 0, on_event=None,
                    max_images_per_product: int = 0,
-                   force_ocr: bool = False, with_ai: bool = True) -> dict:
+                   force_ocr: bool = False, with_ai: bool = True,
+                   prefetch_workers: int = 0, prefetch_threads: int = 2) -> dict:
     r"""精筛 + **逐件事件回调**（界面那个「实时滚动日志」就靠它）。
 
     事件 = 普通 dict，两种固定形状，其余字段原样透传：
@@ -3100,7 +3101,18 @@ def v3_fine_stream(pack_code: str = "", pids: list | None = None,
         kw = dict(actor="上货台精筛", with_images=bool(with_images),
                   with_detail=bool(with_detail), limit=int(limit or 0),
                   max_images_per_product=int(max_images_per_product or 0),
-                  force_ocr=bool(force_ocr), with_ai=bool(with_ai))
+                  force_ocr=bool(force_ocr), with_ai=bool(with_ai),
+                  prefetch_workers=int(prefetch_workers or 0),
+                  prefetch_threads=int(prefetch_threads or 2))
+        # 老后端不认 prefetch_workers → 去掉这两个键，别让整批因为多一个参数失败
+        try:
+            _pn = inspect.signature(fs).parameters
+            if "prefetch_workers" not in _pn and not any(
+                    p.kind == p.VAR_KEYWORD for p in _pn.values()):
+                kw.pop("prefetch_workers", None)
+                kw.pop("prefetch_threads", None)
+        except (TypeError, ValueError):
+            pass
         supports = False
         try:
             params = inspect.signature(fs).parameters

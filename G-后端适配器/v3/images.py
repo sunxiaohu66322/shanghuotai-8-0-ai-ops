@@ -579,6 +579,17 @@ def ocr_engine_error() -> str:
     return _OCR_ERR
 
 
+def reset_ocr() -> None:
+    """丢弃进程内的引擎实例，下次调用重新加载。
+
+    2026-12-06：实测整批 2025 张图全部「不可读」，但同一批图在同一台机器上
+    用新进程跑，0.2 秒就读出 5~11 段 —— 说明是常驻进程里的 onnxruntime 实例坏了，
+    不是模型缺、也不是图片坏。这里给它一个重建入口。
+    """
+    global _OCR, _OCR_ERR
+    _OCR, _OCR_ERR = None, ""
+
+
 # ---------------------------------------------------------------- 词表匹配
 
 # 词表已抽到 server\v3\words.py（唯一来源，第 3 步 / 2.5 / 第 4 步 / 打码 / 定位共用）。
@@ -1009,7 +1020,8 @@ def _save_ocr(conn: sqlite3.Connection, img: dict, state: str, n_seg: int,
               hits: list[dict], full_text: str, secs: float, error: str = "",
               boxes: list[dict] | None = None,
               img_size: tuple[int, int] | None = None,
-              words_meta: dict | None = None) -> None:
+              words_meta: dict | None = None, commit: bool = True,
+              mark_image: bool = True) -> None:
     """两处记账：① v3_image_ocr 表（全量，详情层与断点续跑要用）② v3_image.note 标记（人眼可见）。
 
     **不动 v3_image.status** —— 那个字段是主图交接的状态机（original/candidate/approved/
@@ -1058,6 +1070,8 @@ def _save_ocr(conn: sqlite3.Connection, img: dict, state: str, n_seg: int,
         mark = "OCR:不可读" + (("(%s)" % _e[:60]) if _e else "")
     else:
         mark = ""                        # 失败不留标记 → 下次还会重试
+    if not mark_image:               # 批量跑图时关掉：每张多 2 条 SQL，纯属浪费
+        return
     row = conn.execute("SELECT note FROM v3_image WHERE image_id=?", (iid,)).fetchone()
     base = re.sub(r"\s*\|\s*OCR:[^|]*$", "", ((row["note"] if row else "") or "")).strip()
     note = (base + " | " + mark).strip(" |") if mark else base
@@ -1065,7 +1079,11 @@ def _save_ocr(conn: sqlite3.Connection, img: dict, state: str, n_seg: int,
                  (note, store.now(), iid))
     # 每张图一次 commit = 每次都要抢库级写锁；被别的页面占着就退避重试，
     # 不要因为别的页签正在写就把这张图的 OCR 结果丢掉（实测丢过整包收尾）。
-    store.retry_locked(conn.commit)
+    # ★ 2026-12-07：批量读图时改成由调用方每 N 张提交一次 —— 实测单张 OCR 0.2s，
+    #   而一次 commit 要 0.35s，逐张提交把并行收益全部吃掉（20 件/307 图：
+    #   并行 230s 反而比串行 205s 慢）。commit=False 时由批量模块统一提交。
+    if commit:
+        store.retry_locked(conn.commit)
 
 
 def ocr_image(conn: sqlite3.Connection, img: dict, words: WordSet | None = None,
@@ -1096,11 +1114,20 @@ def ocr_image(conn: sqlite3.Connection, img: dict, words: WordSet | None = None,
         words = build_words(conn)
     try:
         texts = eng.run(got["local_path"])
-    except Exception as e:  # noqa: BLE001
-        _save_ocr(conn, img, "unreadable", 0, [], "", time.time() - t0, str(e),
-                  words_meta=words_meta(conn))
-        return {"ok": False, "state": "unreadable", "hits": [], "text": "",
-                "error": "%s: %s" % (type(e).__name__, e)}
+    except Exception as e1:  # noqa: BLE001
+        # 引擎实例在长跑里可能失效：重建一次再试，仍失败才记不可读（原因一并落 note）
+        reset_ocr()
+        eng2 = _load_ocr()
+        try:
+            if eng2 is None:
+                raise e1
+            texts = eng2.run(got["local_path"])
+        except Exception as e2:  # noqa: BLE001
+            why = "%s: %s" % (type(e2).__name__, e2)
+            _save_ocr(conn, img, "unreadable", 0, [], "", time.time() - t0, why,
+                      words_meta=words_meta(conn))
+            return {"ok": False, "state": "unreadable", "hits": [], "text": "",
+                    "error": why}
     secs = time.time() - t0
     iw, ih = 0, 0
     if img.get("width") and img.get("height"):

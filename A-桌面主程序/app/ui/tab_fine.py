@@ -75,6 +75,7 @@ from __future__ import annotations
 import json
 import os
 from datetime import datetime
+import os
 
 from PyQt6.QtCore import (QItemSelection, QItemSelectionModel, Qt, QThread,
                           pyqtSignal)
@@ -181,7 +182,8 @@ class FineWorker(QThread):
     ev = pyqtSignal(dict)
 
     def __init__(self, pids: list, pack_code: str = "", with_images: bool = True,
-                 with_detail: bool = True, limit: int = 0, with_ai: bool = True):
+                 with_detail: bool = True, limit: int = 0, with_ai: bool = True,
+                 prefetch_workers: int = 0, prefetch_threads: int = 2):
         super().__init__()
         self.pids = pids
         self.pack_code = pack_code
@@ -189,6 +191,8 @@ class FineWorker(QThread):
         self.with_detail = with_detail
         self.limit = limit
         self.with_ai = with_ai
+        self.prefetch_workers = prefetch_workers
+        self.prefetch_threads = prefetch_threads
 
     def _on_ev(self, ev):  # noqa: D102
         try:
@@ -210,6 +214,8 @@ class FineWorker(QThread):
                           with_images=self.with_images,
                           with_detail=self.with_detail,
                           limit=self.limit, with_ai=self.with_ai,
+                          prefetch_workers=self.prefetch_workers,
+                          prefetch_threads=self.prefetch_threads,
                           on_event=self._on_ev))
 
 
@@ -382,6 +388,16 @@ class FineStepTab(StepTab):
         self.cb_img.setChecked(True)
         self.cb_img.setToolTip("下载包内图片并用本机 PP-OCR 读字；读过的图会跳过（断点续跑）")
         bar.addWidget(self.cb_img)
+
+        # ★ 2026-12-07 实测：PP-OCR 小模型单张 0.19s，瓶颈在"一张一停"。
+        #   多进程并行读图（每进程 1~2 线程）实测 4.2 倍（20 件商品 204s → 48s），
+        #   判定结果完全一致。GPU（DirectML）实测反而慢 2.5 倍，所以这里只做多进程。
+        self.cb_par = QCheckBox("⚡ 并行读图")
+        self.cb_par.setChecked(True)
+        self.cb_par.setToolTip("先把整个包的图并行读完再逐件判定（本机实测快 4 倍）。\n"
+                               "进程数按 CPU 核数自动定，一般 8~16。\n"
+                               "关掉 = 逐张串行读，慢但占内存少。")
+        bar.addWidget(self.cb_par)
 
         self.cb_det = QCheckBox("详情层")
         self.cb_det.setChecked(True)
@@ -1110,7 +1126,11 @@ class FineStepTab(StepTab):
         self.pb.setFormat("%v/%m 件")
         self.lb_prog.setText("已处理 0/%d · 正在启动引擎…" % nmax)
 
-        self.worker = FineWorker(targets, code, wi, wd, lim, wa)
+        par_w, par_t = (0, 2) if not self.cb_par.isChecked() else _pick_par()
+        if par_w:
+            self.log("⚡ 并行读图：%d 进程 × %d 线程（实测比串行快约 4 倍）" % (par_w, par_t))
+        self.worker = FineWorker(targets, code, wi, wd, lim, wa,
+                                 prefetch_workers=par_w, prefetch_threads=par_t)
         self.worker.ev.connect(self._apply_event)
         self.worker.done.connect(self._done)
         self.worker.start()
@@ -2553,3 +2573,24 @@ class FineStepTab(StepTab):
         dlg.exec()
         if dlg.restored:
             self.log("已还原：%s —— 建议点一次「筛选全部」让判定跟上" % "、".join(dlg.restored))
+
+
+def _pick_par() -> tuple[int, int]:
+    """按 CPU 核数挑进程数 / 每进程线程数。
+
+    实测（Xeon 16C/32T，PP-OCRv6-small）：
+        8 进程 × 2 线程  11.35 张/秒
+        16 进程 × 1 线程 11.67 张/秒
+    再往上没有收益（内存与磁盘开始成为瓶颈）。低配机器保守一点。
+    """
+    try:
+        n = os.cpu_count() or 4
+    except Exception:                  # noqa: BLE001
+        n = 4
+    if n >= 16:
+        return 16, 1
+    if n >= 8:
+        return 8, 2
+    if n >= 4:
+        return 4, 1
+    return 2, 1
