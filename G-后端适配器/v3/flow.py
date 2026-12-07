@@ -826,9 +826,20 @@ def fine_screen(c: sqlite3.Connection, pids: Iterable[int] | None = None,
             _n_done = int(_rb.get("done") or 0)
             _stall = str(_rb.get("stall") or "")
             if _n_done == 0:
-                emit({"stage": "warn",
-                      "msg": "预读 0 张，已退回逐件串行（每件现场读图，会慢很多）｜%s"
-                             % (_stall or "原因未给")})
+                # 0 张有两种完全不同的原因，必须分开说：
+                #   ① 这批图已经全部读过（state=ok）→ 不是故障，判定直接吃缓存；
+                #   ② 确实有图要读却一张没排上 → 才是异常，要带原因。
+                _stat = _rb.get("stat") or {}
+                _scanned = int(_stat.get("scanned") or 0)
+                _why = (_rb.get("gpu_note") or _stall or _rb.get("gpu_died") or "")
+                if _scanned and not _rb.get("planned"):
+                    emit({"stage": "warn",
+                          "msg": "本批 %d 张图都已读过（无需再读），直接进入判定；"
+                                 "GPU 无新图可读，属正常" % _scanned})
+                else:
+                    emit({"stage": "warn",
+                          "msg": "预读 0 张，已退回逐件串行（每件现场读图，会慢很多）｜原因：%s"
+                                 % (_why or "未给出（见 ocr_control.json 的 stall/gpu_died）")})
             elif _stall:
                 emit({"stage": "warn", "msg": "预读中止：%s" % _stall})
             if _rb.get("gpu_note"):
