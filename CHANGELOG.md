@@ -8,6 +8,20 @@
 > 注：`raw.githubusercontent.com` 有 CDN 缓存，刚推完的几分钟内可能读到上一版；
 > 想确认最新版，请看仓库根本文件的**网页渲染**或 `/tags` 页（实时），或 `git show <tag>`。
 
+## v21 · 2026-12-07 19:16:27 +08:00 · 筛选后包: 每次新建不再幂等复用, 名称加操作时间(时:分)并自动去重; 各页数据包下拉统一放宽到460px
+
+- 标签：`v21` ｜ 基线 commit（上一版）：`01b97ed99` ｜ 密钥终检：**0 命中** ｜ 纳入 **1301** 文件 / 排除 **1325**
+- 本版有意义的改动 **8** 项（A 新增 / M 修改 / D 删除 / R 改名）：
+  - `M` `A-桌面主程序/app/bridge.py`
+  - `M` `A-桌面主程序/app/packlabel.py`
+  - `M` `A-桌面主程序/app/ui/tab_detect.py`
+  - `M` `A-桌面主程序/app/ui/tab_dlmon.py`
+  - `M` `A-桌面主程序/app/ui/tab_export.py`
+  - `M` `A-桌面主程序/app/ui/tab_fine.py`
+  - `M` `A-桌面主程序/app/ui/tab_publish.py`
+  - `M` `B-微信小店适配器/data/overview.json`
+- 本版提交 SHA：`git rev-parse v21`；改动记录同步维护在 `VERSIONS.md` 与仓库 tags 页。
+
 ## v20 · 2026-12-07 18:58:50 +08:00 · 预读0张文案区分两种原因(已全部读过 vs 真异常并带原因); 修复误替换造成的语法损坏并py_compile通过
 
 - 标签：`v20` ｜ 基线 commit（上一版）：`93ba28e8a` ｜ 密钥终检：**0 命中** ｜ 纳入 **1301** 文件 / 排除 **1325**

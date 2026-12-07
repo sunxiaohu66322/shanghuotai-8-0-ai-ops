@@ -226,3 +226,17 @@ def choose_default(items: list, *, ready_only: bool = True) -> str:
         if stage_of(x) == STAGE_FINE:
             return str(x.get("pack_code") or x.get("code") or "")
     return str(top.get("pack_code") or top.get("code") or "")
+
+
+def stamp_label(label: str) -> str:
+    """给数据包名补上「操作时间」，让同名批次可区分。
+
+    主人口径（2026-12-07）：每筛选一次都要生成新的筛选后包，
+    名字里不带时间的话，下拉里一堆「11-13 第1批 · 筛选后」根本选不清。
+    形如：`11-13 第1批 · 筛选后 18:42`
+    """
+    import time as _t
+    s = str(label or "").strip()
+    if not s:
+        s = now_md()
+    return "%s %s" % (s, _t.strftime("%H:%M"))

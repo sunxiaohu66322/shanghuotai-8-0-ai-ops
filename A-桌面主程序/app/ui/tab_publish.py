@@ -335,6 +335,7 @@ class PublishTab(StepTab):
         return "%s|%s|%s" % (stamp, str(it.get("created_at") or ""), code)
 
     def refresh(self):
+        _widen_pack_combos(self)
         cur = self.cmb.currentData()
         r = bridge.v3_packs()
         items = (r.get("items") or []) if isinstance(r, dict) else []
@@ -888,3 +889,21 @@ class PublishTab(StepTab):
             webbrowser.open("http://127.0.0.1:9191/#/accounts")   # 6.0 账号管理（同一软件内的页签）
         else:
             webbrowser.open("https://store.weixin.qq.com/")
+
+
+def _widen_pack_combos(win):
+    """数据包下拉太窄，日期看不全（主人 2026-12-07）。统一放宽到 460px 起。"""
+    try:
+        from PyQt6.QtWidgets import QComboBox
+        for cb in win.findChildren(QComboBox):
+            txt = " ".join([cb.toolTip() or "", cb.objectName() or ""]).lower()
+            items = " ".join([cb.itemText(i) for i in range(min(3, cb.count()))])
+            if ("包" in txt or "筛选后" in items or "筛选前" in items
+                    or "未筛" in items or "批次" in items):
+                cb.setMinimumWidth(460)
+                try:
+                    cb.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+                except Exception:                # noqa: BLE001
+                    pass
+    except Exception:                            # noqa: BLE001
+        pass

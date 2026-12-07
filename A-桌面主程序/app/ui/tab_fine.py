@@ -75,6 +75,24 @@ from __future__ import annotations
 import json
 import time
 import os
+
+def _widen_pack_combos(win):
+    """数据包下拉太窄，日期看不全（主人 2026-12-07）。统一放宽到 460px 起。"""
+    try:
+        from PyQt6.QtWidgets import QComboBox
+        for cb in win.findChildren(QComboBox):
+            txt = " ".join([cb.toolTip() or "", cb.objectName() or ""]).lower()
+            items = " ".join([cb.itemText(i) for i in range(min(3, cb.count()))])
+            if ("包" in txt or "筛选后" in items or "筛选前" in items
+                    or "未筛" in items or "批次" in items):
+                cb.setMinimumWidth(460)
+                try:
+                    cb.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+                except Exception:                # noqa: BLE001
+                    pass
+    except Exception:                            # noqa: BLE001
+        pass
+
 from datetime import datetime
 import os
 
@@ -983,6 +1001,7 @@ class FineStepTab(StepTab):
     #  数据
     # ============================================================
     def refresh(self):
+        _widen_pack_combos(self)
         self._load_packs()
         self._load_evidence()
 

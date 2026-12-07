@@ -3252,7 +3252,8 @@ def _inherit_fine_done(source_pack: str, new_pack: str, n: int) -> None:
         pass
 
 
-def v3_fine_release_pack(pack_code: str = "", name: str = "") -> dict:
+def v3_fine_release_pack(pack_code: str = "", name: str = "",
+                         reuse: bool = False) -> dict:
     """精筛收口：把「通过件」落成 / 复用一个独立的筛选后数据包（引用式，不删任何商品）。
 
     ★ 2026-11-09 主人：「3.0 精筛之后加一个功能，把没通过的商品删掉，后续只该看到筛选后商品」。
@@ -3283,10 +3284,12 @@ def v3_fine_release_pack(pack_code: str = "", name: str = "") -> dict:
                     "源包 %s 还没有任何通过件（先跑一次「▶ 筛选全部」）" % code}
         passed_set = set(passed)
 
-        # ③ 幂等：找已存在的筛选后包（source_file='screen:<code>' 且成员集合正好相等）
-        for r in c.execute(
+        # ③ 复用（默认关闭，2026-12-07 主人口径）：
+        #   「每筛选一次都要生成一个新的筛选后包，名字里带操作时间，否则后面选不知道选哪个」。
+        #   所以默认每次新建；只有调用方显式传 reuse=True 才复用同集合的旧包。
+        for r in (c.execute(
                 "SELECT pack_code FROM v3_pack WHERE source_file=?"
-                " ORDER BY created_at DESC", ("screen:%s" % code,)):
+                " ORDER BY created_at DESC", ("screen:%s" % code,)) if reuse else ()):
             old = str(r[0])
             mem = {int(x[0]) for x in c.execute(
                 "SELECT product_id FROM v3_pack_member WHERE pack_code=?", (old,))}
@@ -3303,6 +3306,18 @@ def v3_fine_release_pack(pack_code: str = "", name: str = "") -> dict:
         #   名字通过 pack.save_members 的 name 落到 source_name，再由下面的
         #   display_name 写成所有页面统一读的那一个字段。
         label = (name or "").strip() or packlabel.fine_label_of(c, code)
+        # ★ 名称必须带「操作时间」：同一天跑两批，光有 mm-dd 分不清谁是谁。
+        label = packlabel.stamp_label(label)
+        # 极端情况（同一分钟内连点两次）也不能重名：撞了就加序号
+        try:
+            _seen = 1
+            _base = label
+            while c.execute("SELECT 1 FROM v3_pack WHERE display_name=? AND pack_code<>?",
+                            (label, "")).fetchone():
+                _seen += 1
+                label = "%s #%d" % (_base, _seen)
+        except Exception:                            # noqa: BLE001
+            pass
         rep = pack.save_members(c, name=label, pids=passed,
                                 source_pack=code, only="keep")
         if not rep.get("ok"):
