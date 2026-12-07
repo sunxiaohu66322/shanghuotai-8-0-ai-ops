@@ -347,6 +347,10 @@ def run(conn: sqlite3.Connection, pids=None, cap=None, force: bool = False,
         gpu_workers = 0
     # 实测：3 个 GPU worker 会争抢同一张卡并触发 CUDA『illegal memory access』，
     # 吞吐反而掉到 4.45 张/秒。上限锁死 2。
+    # ★ 2026-12-07 主人决定：GPU 加速停用，只用 CPU（把显卡还给其它用途）。
+    #   代码保留但不启用；确实要再试时设环境变量 OCR_ALLOW_GPU=1。
+    if os.environ.get("OCR_ALLOW_GPU") != "1":
+        gpu_workers = 0
     gpu_workers = min(2, max(0, int(gpu_workers or 0)))
     gpu_note = ""
     if gpu_workers and not dll_dirs:

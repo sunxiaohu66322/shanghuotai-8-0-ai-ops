@@ -530,7 +530,7 @@ def fine_screen(c: sqlite3.Connection, pids: Iterable[int] | None = None,
                 fetch_host: str = "", fetch_force: bool = False,
                 prefetch_workers: int = 0, prefetch_threads: int = 2,
                 prefetch_cap=None, prefetch_mode: str = "cpu",
-                prefetch_gpu: int = 2, prefetch_gpu_gather: int = 12,
+                prefetch_gpu: int = 0, prefetch_gpu_gather: int = 12,
                 prefetch_vram_mb: int = 6800) -> dict:
     """精筛：文本规则 + **图片层** + **详情层**，三层结论合成一次判定。
 

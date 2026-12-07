@@ -426,9 +426,11 @@ class FineStepTab(StepTab):
                                "关掉 = 逐张串行读，慢但占内存少。")
         bar.addWidget(self.cb_par)
 
-        self.cb_gpu = QCheckBox("🖥 GPU 一起跑")
-        self.cb_gpu.setChecked(True)
-        self.cb_gpu.setToolTip("CPU 与显卡同时识别（共享队列，谁快谁多干）。\n"
+        self.cb_gpu = QCheckBox("🖥 GPU 一起跑（已停用）")
+        self.cb_gpu.setChecked(False)
+        self.cb_gpu.setEnabled(False)
+        self.cb_gpu.setToolTip("已按主人要求停用 GPU：识别只用 CPU，显卡留给其它用途。\n"
+                               "（旧说明）CPU 与显卡同时识别（共享队列，谁快谁多干）。\n"
                                "实测 40 件商品（1141 张）：CPU 12 进程 10.1 张/秒 → 加 2 个 GPU worker 19.7 张/秒（1.96 倍）。\n"
                                "显存不足会自动降批次；GPU 不可用时自动只用 CPU。")
         bar.addWidget(self.cb_gpu)
@@ -1174,7 +1176,7 @@ class FineStepTab(StepTab):
         par_w, par_t = (0, 2) if not self.cb_par.isChecked() else _pick_par()
         if par_w:
             self.log("⚡ 并行读图：%d 进程 × %d 线程（实测比串行快约 4 倍）" % (par_w, par_t))
-        use_gpu = bool(self.cb_gpu.isChecked()) and par_w > 0
+        use_gpu = False        # GPU 已停用（2026-12-07 主人决定），只用 CPU
         if use_gpu:
             # GPU 只吃推理，解码/裁切/后处理全在 CPU 侧 —— 实测 CPU 才用 20%，
             # 所以混合模式把 CPU worker 拉满（留 4 个核给界面与系统）
