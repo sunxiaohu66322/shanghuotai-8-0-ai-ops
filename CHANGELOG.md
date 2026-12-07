@@ -8,6 +8,18 @@
 > 注：`raw.githubusercontent.com` 有 CDN 缓存，刚推完的几分钟内可能读到上一版；
 > 想确认最新版，请看仓库根本文件的**网页渲染**或 `/tags` 页（实时），或 `git show <tag>`。
 
+## v15 · 2026-12-07 13:01:19 +08:00 · OCR加速: 新增批量引擎ocr_fast+异构调度ocr_hybrid(CPU12+GPU共享队列), 实测1.64倍(10.05->16.52张/秒), real_gpu=true, 召回98.4%, 界面加GPU开关
+
+- 标签：`v15` ｜ 基线 commit（上一版）：`4930429c7` ｜ 密钥终检：**0 命中** ｜ 纳入 **1301** 文件 / 排除 **1325**
+- 本版有意义的改动 **6** 项（A 新增 / M 修改 / D 删除 / R 改名）：
+  - `M` `A-桌面主程序/app/bridge.py`
+  - `M` `A-桌面主程序/app/ui/tab_fine.py`
+  - `M` `B-微信小店适配器/data/overview.json`
+  - `M` `G-后端适配器/v3/flow.py`
+  - `A` `G-后端适配器/v3/ocr_fast.py`
+  - `A` `G-后端适配器/v3/ocr_hybrid.py`
+- 本版提交 SHA：`git rev-parse v15`；改动记录同步维护在 `VERSIONS.md` 与仓库 tags 页。
+
 ## v14 · 2026-12-07 07:39:10 +08:00 · 3.0 OCR: 新增并行读图(16x1实测4.2倍,判定一致)+sha去重; 修force_ocr重复OCR/terminate卡26s/词表内层重建; 实测DirectML慢2.5倍故不用GPU
 
 - 标签：`v14` ｜ 基线 commit（上一版）：`95560480b` ｜ 密钥终检：**0 命中** ｜ 纳入 **1299** 文件 / 排除 **1323**

@@ -3065,7 +3065,8 @@ def v3_fine_stream(pack_code: str = "", pids: list | None = None,
                    limit: int = 0, on_event=None,
                    max_images_per_product: int = 0,
                    force_ocr: bool = False, with_ai: bool = True,
-                   prefetch_workers: int = 0, prefetch_threads: int = 2) -> dict:
+                   prefetch_workers: int = 0, prefetch_threads: int = 2,
+                   prefetch_mode: str = "cpu", prefetch_gpu: int = 1) -> dict:
     r"""精筛 + **逐件事件回调**（界面那个「实时滚动日志」就靠它）。
 
     事件 = 普通 dict，两种固定形状，其余字段原样透传：
@@ -3103,7 +3104,9 @@ def v3_fine_stream(pack_code: str = "", pids: list | None = None,
                   max_images_per_product=int(max_images_per_product or 0),
                   force_ocr=bool(force_ocr), with_ai=bool(with_ai),
                   prefetch_workers=int(prefetch_workers or 0),
-                  prefetch_threads=int(prefetch_threads or 2))
+                  prefetch_threads=int(prefetch_threads or 2),
+                  prefetch_mode=str(prefetch_mode or "cpu"),
+                  prefetch_gpu=int(prefetch_gpu or 0))
         # 老后端不认 prefetch_workers → 去掉这两个键，别让整批因为多一个参数失败
         try:
             _pn = inspect.signature(fs).parameters
@@ -3111,6 +3114,8 @@ def v3_fine_stream(pack_code: str = "", pids: list | None = None,
                     p.kind == p.VAR_KEYWORD for p in _pn.values()):
                 kw.pop("prefetch_workers", None)
                 kw.pop("prefetch_threads", None)
+                kw.pop("prefetch_mode", None)
+                kw.pop("prefetch_gpu", None)
         except (TypeError, ValueError):
             pass
         supports = False

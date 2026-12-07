@@ -529,7 +529,8 @@ def fine_screen(c: sqlite3.Connection, pids: Iterable[int] | None = None,
                 fetch_gap: float = 0.8, fetch_port: int = 0,
                 fetch_host: str = "", fetch_force: bool = False,
                 prefetch_workers: int = 0, prefetch_threads: int = 2,
-                prefetch_cap=None) -> dict:
+                prefetch_cap=None, prefetch_mode: str = "cpu",
+                prefetch_gpu: int = 1, prefetch_gpu_gather: int = 32) -> dict:
     """精筛：文本规则 + **图片层** + **详情层**，三层结论合成一次判定。
 
     ── 上限口径（2026-10-22 改：默认全量，不再有隐形名额）──────────────
@@ -781,19 +782,34 @@ def fine_screen(c: sqlite3.Connection, pids: Iterable[int] | None = None,
             emit({"stage": "ocr_batch_pre", "total": len(_bpids),
                   "title": "先并行把图读完（%d 进程 × %d 线程），再逐件判定"
                            % (int(prefetch_workers), int(prefetch_threads))})
-            _rb = _ob.run(
-                c, pids=_bpids,
-                cap=(prefetch_cap if prefetch_cap is not None
-                     else int(max_images_per_product or 0)),
-                workers=int(prefetch_workers), threads=int(prefetch_threads),
-                force=bool(force_ocr),
-                progress=emit, should_stop=lambda: _STOP.is_set(),
-                server_dir=os.path.dirname(os.path.dirname(os.path.abspath(images.__file__))),
-                jian=images.JIAN_TU)
+            _cap = (prefetch_cap if prefetch_cap is not None
+                    else int(max_images_per_product or 0))
+            _sdir = os.path.dirname(os.path.dirname(os.path.abspath(images.__file__)))
+            if str(prefetch_mode or "cpu").lower() == "hybrid":
+                # CPU + GPU 共享队列：GPU 只做批量检测/识别，后处理与逐图任务由 CPU 进程分担。
+                # 实测（40 件 / 1141 张唯一图）：CPU12 10.05 张/秒 → 混合 16.52 张/秒（1.64 倍）。
+                from . import ocr_hybrid as _oh      # noqa: PLC0415
+                _rb = _oh.run(
+                    c, pids=_bpids, cap=_cap, force=bool(force_ocr),
+                    cpu_workers=int(prefetch_workers),
+                    gpu_workers=int(prefetch_gpu or 0),
+                    cpu_threads=int(prefetch_threads),
+                    gpu_gather=int(prefetch_gpu_gather or 32),
+                    server_dir=_sdir, jian=images.JIAN_TU,
+                    progress=emit, should_stop=lambda: _STOP.is_set())
+            else:
+                _rb = _ob.run(
+                    c, pids=_bpids, cap=_cap,
+                    workers=int(prefetch_workers), threads=int(prefetch_threads),
+                    force=bool(force_ocr),
+                    progress=emit, should_stop=lambda: _STOP.is_set(),
+                    server_dir=_sdir, jian=images.JIAN_TU)
             stat["ocr_batch"] = _rb
             img_layer["batch"] = {k: _rb.get(k) for k in
                                   ("planned", "done", "ok_images", "failed", "reused",
-                                   "seconds", "stopped", "workers", "threads")}
+                                   "seconds", "stopped", "workers", "threads",
+                                   "cpu_done", "gpu_done", "real_gpu", "gpu_note",
+                                   "gpu_providers", "stall", "gpu_died")}
             if _rb.get("stopped"):
                 stat["stopped"] = True
         except Exception as e:                       # noqa: BLE001

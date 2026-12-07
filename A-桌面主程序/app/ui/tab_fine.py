@@ -193,6 +193,8 @@ class FineWorker(QThread):
         self.with_ai = with_ai
         self.prefetch_workers = prefetch_workers
         self.prefetch_threads = prefetch_threads
+        self.prefetch_mode = "cpu"
+        self.prefetch_gpu = 0
 
     def _on_ev(self, ev):  # noqa: D102
         try:
@@ -216,6 +218,8 @@ class FineWorker(QThread):
                           limit=self.limit, with_ai=self.with_ai,
                           prefetch_workers=self.prefetch_workers,
                           prefetch_threads=self.prefetch_threads,
+                          prefetch_mode=self.prefetch_mode,
+                          prefetch_gpu=self.prefetch_gpu,
                           on_event=self._on_ev))
 
 
@@ -398,6 +402,13 @@ class FineStepTab(StepTab):
                                "进程数按 CPU 核数自动定，一般 8~16。\n"
                                "关掉 = 逐张串行读，慢但占内存少。")
         bar.addWidget(self.cb_par)
+
+        self.cb_gpu = QCheckBox("🖥 GPU 一起跑")
+        self.cb_gpu.setChecked(True)
+        self.cb_gpu.setToolTip("CPU 与显卡同时识别（共享队列，谁快谁多干）。\n"
+                               "实测 40 件商品：CPU 12 进程 10.0 张/秒 → 加 GPU 16.5 张/秒（1.64 倍）。\n"
+                               "显存不足会自动降批次；GPU 不可用时自动只用 CPU。")
+        bar.addWidget(self.cb_gpu)
 
         self.cb_det = QCheckBox("详情层")
         self.cb_det.setChecked(True)
@@ -1129,8 +1140,13 @@ class FineStepTab(StepTab):
         par_w, par_t = (0, 2) if not self.cb_par.isChecked() else _pick_par()
         if par_w:
             self.log("⚡ 并行读图：%d 进程 × %d 线程（实测比串行快约 4 倍）" % (par_w, par_t))
+        use_gpu = bool(self.cb_gpu.isChecked()) and par_w > 0
         self.worker = FineWorker(targets, code, wi, wd, lim, wa,
                                  prefetch_workers=par_w, prefetch_threads=par_t)
+        self.worker.prefetch_mode = "hybrid" if use_gpu else "cpu"
+        self.worker.prefetch_gpu = 1 if use_gpu else 0
+        if use_gpu:
+            self.log("🖥 CPU %d 进程 + GPU 共享队列（实测比纯 CPU 快约 1.6 倍）" % par_w)
         self.worker.ev.connect(self._apply_event)
         self.worker.done.connect(self._done)
         self.worker.start()
