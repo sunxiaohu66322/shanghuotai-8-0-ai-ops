@@ -530,7 +530,8 @@ def fine_screen(c: sqlite3.Connection, pids: Iterable[int] | None = None,
                 fetch_host: str = "", fetch_force: bool = False,
                 prefetch_workers: int = 0, prefetch_threads: int = 2,
                 prefetch_cap=None, prefetch_mode: str = "cpu",
-                prefetch_gpu: int = 2, prefetch_gpu_gather: int = 24) -> dict:
+                prefetch_gpu: int = 2, prefetch_gpu_gather: int = 12,
+                prefetch_vram_mb: int = 6800) -> dict:
     """精筛：文本规则 + **图片层** + **详情层**，三层结论合成一次判定。
 
     ── 上限口径（2026-10-22 改：默认全量，不再有隐形名额）──────────────
@@ -618,6 +619,16 @@ def fine_screen(c: sqlite3.Connection, pids: Iterable[int] | None = None,
     if lim > 0:
         items = items[:lim]
     total_n = len(items)
+
+    # ★ 预读进度的**第一行**必须「点下按钮 2 秒内」出现，所以放在引擎自检与取词表之前。
+    #   原来放在 plan() 之前也没用：build_words（2 万条词）+ _load_ocr（约 1.5 秒）
+    #   已经把第一条进度推到 5 秒后，用户看到的就是「正在启动引擎」一动不动。
+    if with_images and prefetch_workers:
+        emit({"stage": "ocr_batch_pre", "total": total_n,
+              "workers": int(prefetch_workers),
+              "mode": str(prefetch_mode or "cpu").lower(),
+              "title": "预读准备：自检引擎 + 清点 %d 件商品的图（这一步只查库，不读图）"
+                       % total_n})
 
     cr = keywords.load_category_rules()
     excl = [str(x) for x in (cr.get("exclude_categories") or [])]
@@ -779,9 +790,6 @@ def fine_screen(c: sqlite3.Connection, pids: Iterable[int] | None = None,
         try:
             from . import ocr_batch as _ob          # noqa: PLC0415
             _bpids = [int(x["product_id"]) for x in items]
-            emit({"stage": "ocr_batch_pre", "total": len(_bpids),
-                  "title": "先并行把图读完（%d 进程 × %d 线程），再逐件判定"
-                           % (int(prefetch_workers), int(prefetch_threads))})
             _cap = (prefetch_cap if prefetch_cap is not None
                     else int(max_images_per_product or 0))
             _sdir = os.path.dirname(os.path.dirname(os.path.abspath(images.__file__)))
@@ -794,7 +802,8 @@ def fine_screen(c: sqlite3.Connection, pids: Iterable[int] | None = None,
                     cpu_workers=int(prefetch_workers),
                     gpu_workers=int(prefetch_gpu or 0),
                     cpu_threads=int(prefetch_threads),
-                    gpu_gather=int(prefetch_gpu_gather or 32),
+                    gpu_gather=int(prefetch_gpu_gather or 12),
+                    vram_limit_mb=int(prefetch_vram_mb or 6800),
                     server_dir=_sdir, jian=images.JIAN_TU,
                     progress=emit, should_stop=lambda: _STOP.is_set())
             else:
@@ -809,7 +818,21 @@ def fine_screen(c: sqlite3.Connection, pids: Iterable[int] | None = None,
                                   ("planned", "done", "ok_images", "failed", "reused",
                                    "seconds", "stopped", "workers", "threads",
                                    "cpu_done", "gpu_done", "real_gpu", "gpu_note",
-                                   "gpu_providers", "stall", "gpu_died")}
+                                   "gpu_providers", "stall", "gpu_died",
+                                   "prepare_sec", "prepare_note", "init_ok",
+                                   "init_errs")}
+            # ★ 0 产出 / 中途中止必须落成一行**界面可见**的告警，不许静默返回。
+            #   2026-12-07 那次：planned=31103 done=0 静默返回，界面完全看不出发生了什么。
+            _n_done = int(_rb.get("done") or 0)
+            _stall = str(_rb.get("stall") or "")
+            if _n_done == 0:
+                emit({"stage": "warn",
+                      "msg": "预读 0 张，已退回逐件串行（每件现场读图，会慢很多）｜%s"
+                             % (_stall or "原因未给")})
+            elif _stall:
+                emit({"stage": "warn", "msg": "预读中止：%s" % _stall})
+            if _rb.get("gpu_note"):
+                emit({"stage": "warn", "msg": "GPU 未启用：%s" % _rb["gpu_note"]})
             if _rb.get("stopped"):
                 stat["stopped"] = True
         except Exception as e:                       # noqa: BLE001

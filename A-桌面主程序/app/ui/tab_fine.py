@@ -73,6 +73,7 @@
 from __future__ import annotations
 
 import json
+import time
 import os
 from datetime import datetime
 import os
@@ -195,6 +196,7 @@ class FineWorker(QThread):
         self.prefetch_threads = prefetch_threads
         self.prefetch_mode = "cpu"
         self.prefetch_gpu = 0
+        self.prefetch_vram_mb = 6800
 
     def _on_ev(self, ev):  # noqa: D102
         try:
@@ -220,6 +222,7 @@ class FineWorker(QThread):
                           prefetch_threads=self.prefetch_threads,
                           prefetch_mode=self.prefetch_mode,
                           prefetch_gpu=self.prefetch_gpu,
+                          prefetch_vram_mb=self.prefetch_vram_mb,
                           on_event=self._on_ev))
 
 
@@ -1141,6 +1144,16 @@ class FineStepTab(StepTab):
         if par_w:
             self.log("⚡ 并行读图：%d 进程 × %d 线程（实测比串行快约 4 倍）" % (par_w, par_t))
         use_gpu = bool(self.cb_gpu.isChecked()) and par_w > 0
+        if use_gpu:
+            # GPU 只吃推理，解码/裁切/后处理全在 CPU 侧 —— 实测 CPU 才用 20%，
+            # 所以混合模式把 CPU worker 拉满（留 4 个核给界面与系统）
+            try:
+                _cores = os.cpu_count() or 8
+            except Exception:                 # noqa: BLE001
+                _cores = 8
+            # 实测（40 件 / 1141 张唯一图）：12 进程 + 2 GPU = 19.1 张/秒；
+            # 16 进程 14.4、20 进程 13.9 —— CPU 抢太满会把 GPU 的后处理饿死，反而更慢。
+            par_w = 12 if _cores >= 16 else max(4, _cores // 2)
         self.worker = FineWorker(targets, code, wi, wd, lim, wa,
                                  prefetch_workers=par_w, prefetch_threads=par_t)
         self.worker.prefetch_mode = "hybrid" if use_gpu else "cpu"
@@ -1223,6 +1236,49 @@ class FineStepTab(StepTab):
         if not isinstance(ev, dict):
             self.log(str(ev)[:400])
             return
+        # ★ 预读阶段（stage=ocr_batch_*）原来**一条都没接**：_apply_event 只认 kind，
+        #   而 flow 预读发的是 stage，于是十几分钟里 lb_prog 一个字都不变，
+        #   用户看到的就是「已处理 0/N · 正在启动引擎…」永远不动。这里单独接住。
+        _stage = str(ev.get("stage") or "").lower()
+        if _stage.startswith("ocr_batch"):
+            self._prefetch_ev(_stage, ev)
+            return
+        stage = str(ev.get("stage") or "").lower()
+        if stage.startswith("ocr_batch"):
+            # 预读阶段：进度条按「图片张数」走，别再显示 0/N 件
+            if stage in ("ocr_batch_pre", "ocr_batch_begin"):
+                _n = _as_int(_ev(ev, "planned", _ev(ev, "total", 0)), 0) or _as_int(ev.get("total"), 0)
+                self._pre_n = _n
+                self.pb.setVisible(True)
+                self.pb.setRange(0, _n or 1)
+                self.pb.setValue(0)
+                self.pb.setFormat("%v/%m 张")
+                self.lb_prog.setText("预读图 0/%d 张 · 正在启动 %s 个 worker…"
+                                     % (_n, ev.get("workers") or ""))
+                self.log("▶ 预读开始：%d 张唯一图（%s）" % (_n, ev.get("title") or ""))
+                return
+            if stage == "ocr_batch_tick":
+                _d = _as_int(_ev(ev, "done", 0), 0)
+                _p = _as_int(_ev(ev, "planned", 0), 0) or getattr(self, "_pre_n", 0)
+                _s = float(_ev(ev, "seconds", 0) or 0)
+                _rate = (_d / _s) if _s > 0 else 0
+                _left = ((_p - _d) / _rate) if _rate > 0 else 0
+                self.pb.setRange(0, _p or 1)
+                self.pb.setValue(_d)
+                self.lb_prog.setText("预读图 %d/%d 张（CPU %s · GPU %s）· %.1f 张/秒 · 剩约 %d 分钟"
+                                     % (_d, _p, _ev(ev, "cpu", 0), _ev(ev, "gpu", 0),
+                                        _rate, int(_left // 60)))
+                return
+            if stage == "ocr_batch_done":
+                _d = _as_int(_ev(ev, "done", 0), 0)
+                self.log("✓ 预读完成：%d 张，成功 %s / 失败 %s，用时 %.1f 分钟"
+                         % (_d, _ev(ev, "ok_images", 0), _ev(ev, "failed", 0),
+                            float(_ev(ev, "seconds", 0) or 0) / 60.0))
+                self.pb.setRange(0, self._total_n or 1)
+                self.pb.setValue(0)
+                self.pb.setFormat("%v/%m 件")
+                self.lb_prog.setText("预读完成，开始逐件判定…")
+                return
         kind = str(ev.get("kind") or ev.get("type") or "").lower()
         if kind == "start":
             n = _as_int(_ev(ev, "n"), 0)
@@ -1240,6 +1296,92 @@ class FineStepTab(StepTab):
         if kind in ("done", "finish", "end"):
             return                          # 总账在 _done 里统一打，避免重复
         self._acc_line(ev)
+
+    def _prefetch_ev(self, stage: str, ev: dict):
+        """预读阶段（ocr_batch_pre / begin / tick / done）→ 进度条 + 本页日志。
+
+        文案口径（用户要的就是这一句）：
+            预读图 1200/58000（CPU 900 · GPU 300）· 18.4 张/秒 · 预计剩余 42 分钟
+        预读结束后 progress 回到「已处理 x/N 件」的逐件口径。
+        """
+        now = time.monotonic()
+        planned = _as_int(ev.get("planned"), 0)
+        done = _as_int(ev.get("done"), 0)
+        cpu = _as_int(ev.get("cpu"), 0)
+        gpu = _as_int(ev.get("gpu"), 0)
+        sec = float(ev.get("seconds") or 0) or 0.0
+
+        if stage == "ocr_batch_pre":
+            n_items = _as_int(_ev(ev, "n"), 0)
+            self.pb.setVisible(True)
+            self.pb.setRange(0, 0)                 # 不确定态：图还没清点完
+            self.pb.setFormat("预读准备中")
+            msg = "预读准备：自检引擎 + 清点 %s 件商品的图…" % (n_items or "?")
+            self.lb_prog.setText(msg)
+            self._pre_log(msg)
+            return
+
+        if stage == "ocr_batch_begin":
+            if planned > 0:
+                self.pb.setRange(0, planned)
+                self.pb.setValue(0)
+                self.pb.setFormat("%v/%m 张")
+            self.pb.setVisible(True)
+            bits = ["预读准备：%d 张" % planned]
+            prep = ev.get("prepare_sec")
+            if prep not in (None, ""):
+                bits.append("用时 %.2f 秒" % float(prep))
+            bits.append("CPU %d · GPU %d" % (cpu, gpu))
+            gnote = str(ev.get("gpu_note") or "")
+            if gnote:
+                bits.append("GPU 未启用：%s" % gnote)
+            note = str(ev.get("note") or "")
+            if note:
+                bits.append(note)
+            msg = " · ".join(bits)
+            self.lb_prog.setText(msg)
+            self._pre_log(msg)
+            return
+
+        if stage == "ocr_batch_tick":
+            if planned > 0:
+                self.pb.setRange(0, planned)
+                self.pb.setValue(min(done, planned))
+                self.pb.setFormat("%v/%m 张")
+            rate = (done / sec) if sec > 0 else 0.0
+            eta = ""
+            if rate > 0.02 and planned > done:
+                left = (planned - done) / rate
+                eta = " · 预计剩余 %s" % ("%d 分钟" % round(left / 60.0) if left >= 60
+                                        else "%d 秒" % int(left))
+            msg = ("预读图 %d/%d（CPU %d · GPU %d）· %.1f 张/秒%s"
+                   % (done, planned or done, cpu, gpu, rate, eta))
+            self.lb_prog.setText(msg)
+            # 日志按 2 秒节流（5.8 万张每秒都会来一条 tick，不节流会刷爆日志区）
+            if now - getattr(self, "_pre_log_ts", 0.0) < 2.0 and done < planned:
+                return
+            self._pre_log(msg)
+            return
+
+        if stage == "ocr_batch_done":
+            msg = str(ev.get("title") or "") or "预读结束"
+            stall = str(ev.get("stall") or "")
+            if stall and stall not in msg:
+                msg += "｜%s" % stall
+            self.lb_prog.setText(msg)
+            self._pre_log(msg)
+            # 回到逐件口径
+            n = int(self._total_n or 0)
+            if n > 0:
+                self.pb.setRange(0, n)
+                self.pb.setValue(0)
+                self.pb.setFormat("%v/%m 件")
+            return
+
+    def _pre_log(self, msg: str):
+        """预读日志：2 秒节流一次，但每条都带 ✓ 前缀进全局日志（方便事后追溯）。"""
+        self._pre_log_ts = time.monotonic()
+        self.log("✓ " + msg)
 
     def _acc_line(self, ev: dict):
         i = _ev(ev, "i", "")

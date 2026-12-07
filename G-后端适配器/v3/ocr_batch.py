@@ -32,6 +32,7 @@ import multiprocessing as mp
 import os
 import sqlite3
 import sys
+import threading
 import time
 
 DEFAULT_WORKERS = 8
@@ -249,10 +250,13 @@ def run(conn: sqlite3.Connection, pids=None, cap: dict | None = None,
     from . import images as _images      # 本地导入，避免子进程连带加载重模块
 
     t_all = time.time()
+    t_plan = time.time()
     p = plan(conn, pids=pids, cap=cap, force=force, only_missing=only_missing)
+    t_plan_sec = round(time.time() - t_plan, 2)
     tasks, groups = p["tasks"], p["groups"]
     out = {"ok": True, "planned": len(tasks), "done": 0, "ok_images": 0,
            "failed": 0, "reused": 0, "seconds": 0.0, "stopped": False,
+           "prepare_sec": t_plan_sec,
            "stat": p["stat"], "workers": int(workers), "threads": int(threads)}
     if not tasks:
         out["seconds"] = round(time.time() - t_all, 1)
@@ -266,14 +270,18 @@ def run(conn: sqlite3.Connection, pids=None, cap: dict | None = None,
         return out
 
     if callable(progress):
+        # 自证口径：从 run() 进门起算（plan + 读 v3_image + 建词表），不只报 plan 本身
+        prep_now = round(time.time() - t_all, 2)
+        out["prepare_sec"] = prep_now
         try:
             progress({"stage": "ocr_batch_begin", "planned": len(tasks),
+                      "prepare_sec": prep_now,
                       "skipped_done": p["stat"].get("scanned", 0) - p["stat"].get("picked", 0),
                       "dup_saved": p["stat"].get("dup_saved", 0),
                       "workers": int(workers), "threads": int(threads),
-                      "title": "并行预读图：%d 张唯一图（去重省 %d 张）· %d 进程 × %d 线程"
-                               % (len(tasks), p["stat"].get("dup_saved", 0),
-                                  int(workers), int(threads))})
+                      "title": "预读准备：%d 张，用时 %.2f 秒（%d 进程 × %d 线程 · 去重省 %d 张）"
+                               % (len(tasks), prep_now, int(workers), int(threads),
+                                  p["stat"].get("dup_saved", 0))})
         except Exception:                # noqa: BLE001
             pass
 
@@ -298,6 +306,31 @@ def run(conn: sqlite3.Connection, pids=None, cap: dict | None = None,
     _wmeta = _images.words_meta(conn)
 
     written = 0
+    last_tick = 0.0
+    beat_stop = threading.Event()
+
+    def _beat():
+        """心跳线程：池模式下主线程阻塞在取结果上，没结果时界面会静默。
+
+        注意：不能用 it.next(timeout=…)，本机 Python 3.13 的
+        pool.imap_unordered 返回的是 generator，没有 next(timeout)。
+        """
+        while not beat_stop.wait(2.0):
+            if not callable(progress):
+                continue
+            try:
+                progress({"stage": "ocr_batch_tick", "done": out["done"],
+                          "planned": len(tasks), "ok_images": out["ok_images"],
+                          "failed": out["failed"],
+                          "seconds": round(time.time() - t_all, 1),
+                          "cpu": out["done"], "gpu": 0,
+                          "title": "预读图 %d/%d（CPU %d 进程在跑）"
+                                   % (out["done"], len(tasks), int(workers))})
+            except Exception:            # noqa: BLE001
+                pass
+
+    _beat_th = threading.Thread(target=_beat, daemon=True, name="ocr-beat")
+    _beat_th.start()
     try:
         for i, res in enumerate(pool.imap_unordered(_wrun, tasks, chunksize=4), 1):
             if callable(should_stop) and should_stop():
@@ -354,7 +387,10 @@ def run(conn: sqlite3.Connection, pids=None, cap: dict | None = None,
                 out["ok_images"] += len(targets)
             else:
                 out["failed"] += len(targets)
-            if callable(progress) and (i % 10 == 0 or i == len(tasks)):
+            # 每 10 张一条；「距上次 ≥2 秒」也补一条，避免界面几秒不动
+            if callable(progress) and (i % 10 == 0 or i == len(tasks)
+                                       or time.time() - last_tick >= 2.0):
+                last_tick = time.time()
                 try:
                     progress({"stage": "ocr_batch_tick", "done": i, "planned": len(tasks),
                               "ok_images": out["ok_images"], "failed": out["failed"],
@@ -364,6 +400,7 @@ def run(conn: sqlite3.Connection, pids=None, cap: dict | None = None,
                 except Exception:    # noqa: BLE001
                     pass
     finally:
+        beat_stop.set()
         # ★ 2026-12-07 实测：pool.terminate() 在本机上要卡 26 秒才返回
         #   （Windows 下等子进程退出，onnxruntime 的线程不肯立刻收），
         #   把并行的收益全吃掉 —— 这是"并行反而更慢"的真正原因。
@@ -385,16 +422,28 @@ def run(conn: sqlite3.Connection, pids=None, cap: dict | None = None,
     except Exception:                        # noqa: BLE001
         pass
     out["seconds"] = round(time.time() - t_all, 1)
+    if out["done"] == 0 and tasks:           # ★ 0 产出必须显式报错，不许静默
+        out["stall"] = ("预读 0 张：%d 个 worker 一条结果都没回来"
+                        "（引擎加载失败 / 进程退出），已退回逐件串行" % int(workers))
+        if callable(progress):
+            try:
+                progress({"stage": "warn", "msg": "预读中止：%s" % out["stall"]})
+            except Exception:            # noqa: BLE001
+                pass
     if callable(progress):
         try:
             progress({"stage": "ocr_batch_done", "planned": len(tasks),
                       "done": out["done"], "ok_images": out["ok_images"],
                       "failed": out["failed"], "reused": out["reused"],
                       "seconds": out["seconds"], "stopped": out["stopped"],
-                      "title": "并行预读完成：%d 张，%d 成功 / %d 失败，用时 %.1f 分钟%s"
-                               % (out["done"], out["ok_images"], out["failed"],
-                                  out["seconds"] / 60.0,
-                                  "（已按停止提前结束）" if out["stopped"] else "")})
+                      "prepare_sec": out.get("prepare_sec"), "stall": out.get("stall", ""),
+                      "title": "预读结束：%d/%d 张，成功 %d / 失败 %d，用时 %.1f 秒"
+                               "（准备 %.2f 秒）%s%s"
+                               % (out["done"], len(tasks), out["ok_images"],
+                                  out["failed"], out["seconds"],
+                                  float(out.get("prepare_sec") or 0),
+                                  "（已按停止提前结束）" if out["stopped"] else "",
+                                  ("｜" + out["stall"]) if out.get("stall") else "")})
         except Exception:                # noqa: BLE001
             pass
     return out

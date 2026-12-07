@@ -22,6 +22,7 @@
 """
 from __future__ import annotations
 
+import json
 import multiprocessing as mp
 import os
 import queue as _q
@@ -30,9 +31,47 @@ import time
 
 DEFAULT_CHUNK = 4          # 一次领几张图（太大会让 CPU/GPU 之间失衡）
 
+# ---- 准备阶段 / 静默判据（2026-12-07 实测数字，不是拍的）-------------------
+# 实测 PIL 逐张 Image.open 读文件头：5.104 ms/张（5000 张 25.5 秒）。
+# 3.1 万张 = 159 秒、5.8 万张 = 296 秒 —— 这段时间一个 worker 都拿不到任务，
+# 界面只能停在「正在启动引擎」。所以：排序只在任务数小的时候做，且绝不逐张开图。
+SORT_MAX_TASKS = 5000      # 超过它直接跳过排序（排序只为 GPU 攒同尺寸）
+WORKER_GRACE_SEC = 60      # worker 起来后多久必须见到第一条结果，否则判启动失败
+NO_RESULT_SEC = 180        # 跑到一半连续多久没有结果就收工（原 600 秒太长）
+HEARTBEAT_SEC = 1.5        # 心跳：一条结果都没有时也每 1.5 秒报一次（rq.get 0.5s 超时 → 最坏 2.0s）
+
 # GPU 运行时（onnxruntime-gpu + CUDA12/cuDNN9 的 pip 包，2026-12-07 装好并实测）
 GPU_RUNTIME_DIR = r"J:\aixitong\小猪\ocr_gpu_runtime"
 GPU_MODEL_DIR = r"J:\aixitong\小猪\xiaozhu4\models\v6"
+
+# 总管理页（19301 /models）上的开关就写这个文件；worker 每轮读一次。
+# 只有"停止"是立即生效的（主循环 0.5 秒查一次）；"启动/分派 CPU 或 GPU"由下一次任务生效。
+CTRL_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__)))), "data", "ocr_control.json")
+
+
+def read_ctrl() -> dict:
+    try:
+        with open(CTRL_PATH, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except Exception:                    # noqa: BLE001
+        return {}
+
+
+def write_ctrl(**kw) -> dict:
+    d = read_ctrl()
+    d.update(kw)
+    d["updated"] = time.strftime("%Y-%m-%d %H:%M:%S")
+    try:
+        os.makedirs(os.path.dirname(CTRL_PATH), exist_ok=True)
+        tmp = CTRL_PATH + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(d, f, ensure_ascii=False, indent=1)
+        os.replace(tmp, CTRL_PATH)
+    except Exception:                    # noqa: BLE001
+        pass
+    return d
 
 
 def gpu_dll_dirs(base: str = "") -> list:
@@ -41,6 +80,30 @@ def gpu_dll_dirs(base: str = "") -> list:
            "nvidia\\cufft\\bin", "nvidia\\cuda_runtime\\bin",
            "nvidia\\curand\\bin", "nvidia\\nvjitlink\\bin"]
     return [os.path.join(b, d) if d else b for d in rel]
+
+
+_VR = {"t": 0.0, "used": None}
+
+
+def vram_used_mb(ttl: float = 2.0):
+    """当前整卡已用显存（MB）。带缓存，worker 里每批查一次不会拖慢。
+
+    为什么用整卡而不是本进程：主人要的是「留出日常使用余量」，
+    所以看的是**整卡占用**这个绝对值，超了就降批次。
+    """
+    now = time.time()
+    if _VR["used"] is not None and now - _VR["t"] < ttl:
+        return _VR["used"]
+    try:
+        import subprocess
+        o = subprocess.run(["nvidia-smi", "--query-gpu=memory.used",
+                            "--format=csv,noheader,nounits"],
+                           capture_output=True, text=True, timeout=4).stdout.strip()
+        v = int(o.splitlines()[0].strip()) if o else None
+    except Exception:                     # noqa: BLE001
+        v = None
+    _VR["t"], _VR["used"] = now, v
+    return v
 
 
 def gpu_ready(base: str = "") -> tuple:
@@ -136,6 +199,12 @@ def _gpu_init(server_dir: str, model_dir: str, det_batch: int, rec_batch: int,
 def _worker_cpu(tasks_q, res_q, stop_evt, server_dir, jian, threads):
     _cpu_init(server_dir, jian, threads)
     eng = _W.get("eng")
+    # ★ 初始化结果必须回话：worker 起不来时主进程原本一无所知，只能看到 done=0 然后静默返回。
+    try:
+        res_q.put({"kind": "init", "role": "cpu", "pid": os.getpid(),
+                   "ok": eng is not None, "err": _W.get("err") or ""})
+    except Exception:                     # noqa: BLE001
+        pass
     while True:
         if stop_evt.is_set():
             return
@@ -164,9 +233,14 @@ def _worker_cpu(tasks_q, res_q, stop_evt, server_dir, jian, threads):
 
 
 def _worker_gpu(tasks_q, res_q, stop_evt, server_dir, model_dir,
-                det_batch, rec_batch, dll_dirs, threads, gather=16):
+                det_batch, rec_batch, dll_dirs, threads, gather=16, vram_limit=6800):
     _gpu_init(server_dir, model_dir, det_batch, rec_batch, dll_dirs, threads)
     eng = _W.get("eng")
+    try:
+        res_q.put({"kind": "init", "role": "gpu", "pid": os.getpid(),
+                   "ok": eng is not None, "err": _W.get("err") or ""})
+    except Exception:                     # noqa: BLE001
+        pass
     try:
         res_q.put({"kind": "gpu_info", "real_gpu": bool(_W.get("real_gpu")),
                    "providers": list(getattr(eng, "providers", []) or []),
@@ -199,6 +273,20 @@ def _worker_gpu(tasks_q, res_q, stop_evt, server_dir, model_dir,
                 {"image_id": int(it["image_id"]), "ok": False,
                  "error": _W.get("err") or "GPU 引擎未加载"} for it in chunk]})
             continue
+        # ★ 显存闸（2026-12-07 主人要求）：整卡占用超过上限就先降批次，
+        #   降到底还超就退出 GPU，让 CPU 继续 —— 绝不把主人的日常使用挤掉。
+        if vram_limit:
+            _v = vram_used_mb()
+            if _v and _v > vram_limit:
+                if eng.det_batch > 2 or eng.rec_batch > 8:
+                    eng.det_batch = max(2, int(eng.det_batch) // 2)
+                    eng.rec_batch = max(8, int(eng.rec_batch) // 2)
+                    res_q.put({"kind": "gpu_throttle", "vram": _v,
+                               "det": eng.det_batch, "rec": eng.rec_batch})
+                else:
+                    res_q.put({"kind": "gpu_pause",
+                               "msg": "显存 %dMB 已超上限 %dMB，GPU 暂停，CPU 继续" % (_v, vram_limit)})
+                    return
         paths = [it["current_local_path"] for it in chunk]
         try:
             res = eng.run_many(paths)
@@ -236,7 +324,8 @@ def run(conn: sqlite3.Connection, pids=None, cap=None, force: bool = False,
         only_missing: bool = True,
         cpu_workers: int = 12, gpu_workers: int = 1,
         cpu_threads: int = 1, gpu_threads: int = 4,
-        det_batch: int = 8, rec_batch: int = 32, gpu_gather: int = 16,
+        det_batch: int = 8, rec_batch: int = 32, gpu_gather: int = 12,
+        vram_limit_mb: int = 6800,
         server_dir: str = "", jian: str = "", model_dir: str = "",
         dll_dirs: list | None = None, chunk: int = DEFAULT_CHUNK,
         progress=None, should_stop=None) -> dict:
@@ -245,6 +334,20 @@ def run(conn: sqlite3.Connection, pids=None, cap=None, force: bool = False,
     from . import images as _images
 
     t_all = time.time()
+    # 总管理页的分组开关：停用某一路 → 这一批就不启动它的 worker
+    _c0 = read_ctrl()
+    if _c0.get("stop"):
+        return {"ok": True, "planned": 0, "done": 0, "ok_images": 0, "failed": 0,
+                "reused": 0, "seconds": 0.0, "stopped": True, "stop_reason": "manual",
+                "cpu_done": 0, "gpu_done": 0, "workers": {"cpu": 0, "gpu": 0},
+                "stat": {"planned": 0}, "gpu_note": "总管理页处于「已停止」，本次不启动"}
+    if _c0.get("cpu") is False:
+        cpu_workers = 0
+    if _c0.get("gpu") is False:
+        gpu_workers = 0
+    # 实测：3 个 GPU worker 会争抢同一张卡并触发 CUDA『illegal memory access』，
+    # 吞吐反而掉到 4.45 张/秒。上限锁死 2。
+    gpu_workers = min(2, max(0, int(gpu_workers or 0)))
     gpu_note = ""
     if gpu_workers and not dll_dirs:
         okg, why = gpu_ready()
@@ -280,6 +383,58 @@ def run(conn: sqlite3.Connection, pids=None, cap=None, force: bool = False,
         for i in ids:
             gmap[i] = ids
 
+    try:
+        write_ctrl(running=True, mode=("hybrid" if gpu_workers else "cpu"),
+                   planned=len(tasks), done=0, cpu_done=0, gpu_done=0,
+                   started=time.strftime("%Y-%m-%d %H:%M:%S"), stop=False, rate=0)
+    except Exception:                     # noqa: BLE001
+        pass
+    # ---------- 准备阶段：必须在起 worker 之前，且**不许逐张开图** ----------
+    # 旧实现用 PIL 逐张 Image.open 读文件头排序（实测 5.10 ms/张）：3.1 万张 159 秒、
+    # 5.8 万张 296 秒。这段时间 worker 已经起来了却拿不到任何任务，界面只能干等
+    # 「正在启动引擎」。现在：库里有宽高就用库，没有就用文件大小当代理，
+    # 任务数超过 SORT_MAX_TASKS 干脆不排序。
+    t_prep = time.time()
+    prep_note = ""
+    try:
+        if len(tasks) > SORT_MAX_TASKS:
+            prep_note = ("任务 %d 张 > %d，跳过排序（排序只为 GPU 攒同尺寸，"
+                         "不值得为它多花几分钟）" % (len(tasks), SORT_MAX_TASKS))
+        else:
+            def _dims(it):
+                m = meta.get(int(it["image_id"])) or {}
+                w, h = int(m.get("width") or 0), int(m.get("height") or 0)
+                if w and h:
+                    return (h, w, 0)
+                try:                       # 库里没宽高：用文件大小当代理（0.36ms/张）
+                    return (0, 0, os.path.getsize(it["current_local_path"]))
+                except OSError:
+                    return (0, 0, 0)
+            tasks.sort(key=_dims)
+            prep_note = "按尺寸排序 %d 张（查库宽高，未开图）" % len(tasks)
+    except Exception as e:                # noqa: BLE001
+        out["sort_error"] = "%s: %s" % (type(e).__name__, e)
+        prep_note = "排序没做成（%s），按原顺序跑" % e
+    out["sort_sec"] = round(time.time() - t_prep, 2)
+    # ★ 自证口径：从 run() 进门起算（plan 取图清单 + 读 v3_image + 建词表 + 排序），
+    #   才是用户真正等的那段时间。只报排序等于骗人。
+    out["prepare_sec"] = round(time.time() - t_all, 2)
+    out["prepare_note"] = prep_note
+    # ★ 自证一行：让「准备慢」不再隐形。界面会显示「预读准备：N 张，用时 X.XX 秒」
+    if callable(progress):
+        try:
+            progress({"stage": "ocr_batch_begin", "planned": len(tasks),
+                      "prepare_sec": out["prepare_sec"], "note": prep_note,
+                      "sort_sec": out["sort_sec"],
+                      "cpu": int(cpu_workers), "gpu": int(gpu_workers),
+                      "gpu_note": gpu_note,
+                      "title": "预读准备：%d 张，用时 %.2f 秒（CPU %d · GPU %d · 排序 %.2f 秒）%s"
+                               % (len(tasks), out["prepare_sec"],
+                                  int(cpu_workers), int(gpu_workers), out["sort_sec"],
+                                  ("· " + prep_note) if prep_note else "")})
+        except Exception:                 # noqa: BLE001
+            pass
+
     ctx = mp.get_context("spawn")
     tq, rq, stop_evt = ctx.Queue(), ctx.Queue(), ctx.Event()
     procs = []
@@ -291,50 +446,112 @@ def run(conn: sqlite3.Connection, pids=None, cap=None, force: bool = False,
     for _ in range(max(0, int(gpu_workers))):
         p = ctx.Process(target=_worker_gpu,
                         args=(tq, rq, stop_evt, server_dir, model_dir,
-                              det_batch, rec_batch, dll_dirs, gpu_threads, gpu_gather),
+                              det_batch, rec_batch, dll_dirs, gpu_threads, gpu_gather,
+                              int(vram_limit_mb or 0)),
                         daemon=True, name="ocr-gpu")
         p.start(); procs.append(p)
 
-    # ★ 按尺寸排序后再入队（2026-12-07 实测）：800 张图有 44 种检测尺寸，
-    #   随机顺序下 GPU 每批只能凑 1~3 张同尺寸，等于没批量化。
-    #   排序后 GPU 连续拿到同尺寸，批量才真正生效；CPU 逐张处理，顺序无所谓。
-    #   只读文件头拿宽高（PIL 不解码像素），1141 张约 1 秒。
-    try:
-        from PIL import Image
-        def _dims(it):
-            try:
-                with Image.open(it["current_local_path"]) as im:
-                    w, h = im.size
-                return (int(h), int(w))
-            except Exception:             # noqa: BLE001
-                return (0, 0)
-        tasks.sort(key=_dims)
-    except Exception as e:                # noqa: BLE001
-        out["sort_error"] = "%s: %s" % (type(e).__name__, e)
-
+    # 排序已在起 worker 之前做完（见上面「准备阶段」）；这里只负责入队。
+    t_workers = time.time()
     for i in range(0, len(tasks), chunk):
         tq.put(tasks[i:i + chunk])
 
     written = 0
     last_progress = time.time()
+    last_tick = 0.0
+    n_init, n_init_ok = 0, 0
+    init_errs: list[str] = []
+    out["init_ok"] = 0
+    out["init_errs"] = init_errs
+
+    def _tick(extra: str = "") -> None:
+        """心跳：哪怕一条结果都没有也要报一次，界面不许静默。"""
+        if not callable(progress):
+            return
+        el = max(0.001, time.time() - t_workers)
+        alive_cpu = sum(1 for p in procs if p.name == "ocr-cpu" and p.is_alive())
+        alive_gpu = sum(1 for p in procs if p.name == "ocr-gpu" and p.is_alive())
+        try:
+            progress({"stage": "ocr_batch_tick", "done": out["done"],
+                      "planned": len(tasks), "ok_images": out["ok_images"],
+                      "failed": out["failed"], "seconds": round(el, 1),
+                      "cpu": out["cpu_done"], "gpu": out["gpu_done"],
+                      "alive_cpu": alive_cpu, "alive_gpu": alive_gpu,
+                      "init_ok": n_init_ok, "init_total": len(procs),
+                      "title": "预读图 %d/%d（CPU %d · GPU %d）· %.1f 张/秒%s"
+                               % (out["done"], len(tasks), out["cpu_done"],
+                                  out["gpu_done"], out["done"] / el,
+                                  ("· " + extra) if extra else "")})
+        except Exception:                 # noqa: BLE001
+            pass
+
     try:
         while out["done"] < len(tasks):
             if callable(should_stop) and should_stop():
                 out["stopped"] = True
+                break
+            # 总管理页的「停止」：立即生效（0.5 秒内），已判结果全部保留
+            _c = read_ctrl()
+            if _c.get("stop"):
+                out["stopped"] = True
+                out["stop_reason"] = "manual"
                 break
             try:
                 msg = rq.get(timeout=0.5)
             except _q.Empty:
                 alive = [p for p in procs if p.is_alive()]
                 if not alive:
-                    out["stall"] = "所有 worker 已退出，剩余 %d 张未处理" % (len(tasks) - out["done"])
+                    codes = ("、".join("%s(exit=%s)" % (p.name, p.exitcode)
+                                       for p in procs) or "无")
+                    if init_errs:
+                        why = "；".join(init_errs[:2])
+                    elif n_init_ok:
+                        why = "worker 初始化成功，但一条结果都没回来（队列没送到 / 全部崩在推理）"
+                    else:
+                        why = "worker 连初始化回话都没有（进程没跑起来就退出）"
+                    out["stall"] = ("所有 worker 已退出，剩 %d 张未处理"
+                                    "｜初始化回话 %d/%d（成功 %d）｜%s｜%s"
+                                    % (len(tasks) - out["done"], n_init,
+                                       len(procs), n_init_ok, codes, why))
                     break
-                # 挂起保护：10 分钟没有任何结果就收工，已写的保留（实测踩过 GPU worker 死掉后空转）
-                if time.time() - last_progress > 600:
-                    out["stall"] = "10 分钟无进展，已中止（剩 %d 张）" % (len(tasks) - out["done"])
+                if out["done"] == 0 and time.time() - t_workers > WORKER_GRACE_SEC:
+                    why = ("；".join(init_errs[:2]) if init_errs else
+                           "worker 活着但没有任何产出（模型加载卡住 / 队列没送到）")
+                    out["stall"] = ("worker 启动 %d 秒 0 产出中止（初始化回话 %d/%d，成功 %d）｜%s"
+                                    % (WORKER_GRACE_SEC, n_init, len(procs), n_init_ok, why))
                     break
+                # 挂起保护：连续 NO_RESULT_SEC 没有任何结果就收工，已写的保留
+                if time.time() - last_progress > NO_RESULT_SEC:
+                    out["stall"] = ("%d 秒无进展，已中止（剩 %d 张）"
+                                    % (NO_RESULT_SEC, len(tasks) - out["done"]))
+                    break
+                if time.time() - last_tick >= HEARTBEAT_SEC:
+                    last_tick = time.time()
+                    _tick()
                 continue
             last_progress = time.time()
+            if msg.get("kind") == "init":
+                n_init += 1
+                if msg.get("ok"):
+                    n_init_ok += 1
+                    out["init_ok"] = n_init_ok
+                else:
+                    bad = "%s worker 初始化失败：%s" % (
+                        msg.get("role") or "?",
+                        str(msg.get("err") or "原因未给")[:200])
+                    if bad not in init_errs:
+                        init_errs.append(bad)
+                last_tick = time.time()
+                _tick("worker 初始化 %d/%d" % (n_init, len(procs)))
+                continue
+            if msg.get("kind") == "gpu_throttle":
+                out["vram_throttle"] = int(out.get("vram_throttle") or 0) + 1
+                out["gpu_batch_now"] = {"det": msg.get("det"), "rec": msg.get("rec")}
+                out["vram_seen"] = msg.get("vram")
+                continue
+            if msg.get("kind") == "gpu_pause":
+                out["gpu_paused"] = msg.get("msg") or "GPU 暂停"
+                continue
             if msg.get("kind") == "gpu_info":
                 out["real_gpu"] = bool(msg.get("real_gpu"))
                 out["gpu_providers"] = msg.get("providers") or []
@@ -402,7 +619,12 @@ def run(conn: sqlite3.Connection, pids=None, cap=None, force: bool = False,
                         conn.commit()
                     except Exception:         # noqa: BLE001
                         pass
-                if callable(progress) and (written % 10 == 0 or out["done"] == len(tasks)):
+                # 每 10 张一条；另外「距上次 ≥2 秒」也补一条 —— 否则大批结果挤在一起时
+                # 界面会几秒不动（实测出现过 4.47 秒空档）。
+                if callable(progress) and (written % 10 == 0
+                                           or out["done"] == len(tasks)
+                                           or time.time() - last_tick >= HEARTBEAT_SEC):
+                    last_tick = time.time()
                     try:
                         progress({"stage": "ocr_batch_tick", "done": out["done"],
                                   "planned": len(tasks), "ok_images": out["ok_images"],
@@ -437,4 +659,44 @@ def run(conn: sqlite3.Connection, pids=None, cap=None, force: bool = False,
             pass
 
     out["seconds"] = round(time.time() - t_all, 1)
+    if out["done"] == 0 and not out.get("stall"):
+        out["stall"] = ("预读 0 张（没有需要读的图，或全部图都已有 OCR 缓存）"
+                        if out["planned"] else "预读 0 张（无任务）")
+    # ★ 失败必须留痕：stall / gpu_died / gpu_note / prepare_sec 全部落进控制文件，
+    #   面板与界面都能看到「为什么是 0 张」，不再只在返回值里烂掉。
+    if out.get("stall") and callable(progress):
+        try:
+            progress({"stage": "warn", "msg": "预读中止：%s" % out["stall"]})
+        except Exception:                 # noqa: BLE001
+            pass
+    try:
+        write_ctrl(running=False, done=out["done"], planned=out["planned"],
+                   cpu_done=out["cpu_done"], gpu_done=out["gpu_done"],
+                   seconds=out["seconds"],
+                   rate=round(out["done"] / out["seconds"], 2) if out["seconds"] else 0,
+                   stop=bool(out.get("stop_reason") == "manual"),
+                   prepare_sec=out.get("prepare_sec"),
+                   prepare_note=out.get("prepare_note", ""),
+                   stall=out.get("stall", ""), gpu_died=out.get("gpu_died", ""),
+                   gpu_note=out.get("gpu_note", ""), init_ok=out.get("init_ok", 0),
+                   init_errs=out.get("init_errs") or [],
+                   finished=time.strftime("%Y-%m-%d %H:%M:%S"))
+    except Exception:                     # noqa: BLE001
+        pass
+    if callable(progress):
+        try:
+            progress({"stage": "ocr_batch_done", "planned": out["planned"],
+                      "done": out["done"], "ok_images": out["ok_images"],
+                      "failed": out["failed"], "reused": out["reused"],
+                      "seconds": out["seconds"], "prepare_sec": out.get("prepare_sec"),
+                      "stall": out.get("stall", ""), "stopped": bool(out.get("stopped")),
+                      "cpu": out["cpu_done"], "gpu": out["gpu_done"],
+                      "gpu_note": out.get("gpu_note", ""),
+                      "title": "预读结束：%d/%d 张，用时 %.1f 秒（准备 %.2f 秒 · CPU %d · GPU %d）%s"
+                               % (out["done"], out["planned"], out["seconds"],
+                                  float(out.get("prepare_sec") or 0),
+                                  out["cpu_done"], out["gpu_done"],
+                                  ("｜" + out["stall"]) if out.get("stall") else "")})
+        except Exception:                 # noqa: BLE001
+            pass
     return out
