@@ -1,12 +1,12 @@
 ﻿{
     "tool":  "github-project-push",
-    "generated_at":  "2026-12-07T19:26:31.7382326+08:00",
+    "generated_at":  "2026-12-07T20:36:09.0377179+08:00",
     "owner":  "sunxiaohu66322",
     "repo":  "shanghuotai-8-0-ai-ops",
     "visibility":  "public",
-    "staging_path":  "D:\\DSH_Cache\\cache\\tmp\\ghpush-asm-shanghuotai-8-0-ai-ops-20261207-192518",
+    "staging_path":  "D:\\DSH_Cache\\cache\\tmp\\ghpush-asm-shanghuotai-8-0-ai-ops-20261207-203450",
     "included_files":  1301,
-    "included_bytes":  126155393,
+    "included_bytes":  126158982,
     "skipped_files":  1325,
     "skipped_reasons":  {
                             "dir:__pycache__":  138,

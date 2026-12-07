@@ -215,6 +215,7 @@ class FineWorker(QThread):
         self.prefetch_mode = "cpu"
         self.prefetch_gpu = 0
         self.prefetch_vram_mb = 6800
+        self.force_ocr = False
 
     def _on_ev(self, ev):  # noqa: D102
         try:
@@ -241,6 +242,7 @@ class FineWorker(QThread):
                           prefetch_mode=self.prefetch_mode,
                           prefetch_gpu=self.prefetch_gpu,
                           prefetch_vram_mb=self.prefetch_vram_mb,
+                          force_ocr=self.force_ocr,
                           on_event=self._on_ev))
 
 
@@ -430,6 +432,12 @@ class FineStepTab(StepTab):
                                "实测 40 件商品（1141 张）：CPU 12 进程 10.1 张/秒 → 加 2 个 GPU worker 19.7 张/秒（1.96 倍）。\n"
                                "显存不足会自动降批次；GPU 不可用时自动只用 CPU。")
         bar.addWidget(self.cb_gpu)
+
+        self.cb_force = QCheckBox("强制重读图")
+        self.cb_force.setChecked(False)
+        self.cb_force.setToolTip("勾上 = 忽略已有的 OCR 结果，把本包的图重新读一遍（会真的占用 CPU/显卡）。\n"
+                                 "不勾 = 读过的图直接吃缓存（快，但 GPU 不会有活干）。")
+        bar.addWidget(self.cb_force)
 
         self.cb_det = QCheckBox("详情层")
         self.cb_det.setChecked(True)
@@ -1176,6 +1184,7 @@ class FineStepTab(StepTab):
         self.worker = FineWorker(targets, code, wi, wd, lim, wa,
                                  prefetch_workers=par_w, prefetch_threads=par_t)
         self.worker.prefetch_mode = "hybrid" if use_gpu else "cpu"
+        self.worker.force_ocr = bool(self.cb_force.isChecked())
         self.worker.prefetch_gpu = 2 if use_gpu else 0
         if use_gpu:
             self.log("🖥 CPU %d 进程 + GPU 共享队列（实测比纯 CPU 快约 1.6 倍）" % par_w)

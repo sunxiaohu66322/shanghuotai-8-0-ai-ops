@@ -328,7 +328,7 @@ def run(conn: sqlite3.Connection, pids=None, cap=None, force: bool = False,
         vram_limit_mb: int = 6800,
         server_dir: str = "", jian: str = "", model_dir: str = "",
         dll_dirs: list | None = None, chunk: int = DEFAULT_CHUNK,
-        progress=None, should_stop=None) -> dict:
+        progress=None, should_stop=None, use_threads=None) -> dict:
     """CPU + GPU 共享队列跑一遍。返回统计（含各自处理量）。"""
     from . import ocr_batch as _ob
     from . import images as _images
@@ -435,21 +435,57 @@ def run(conn: sqlite3.Connection, pids=None, cap=None, force: bool = False,
         except Exception:                 # noqa: BLE001
             pass
 
-    ctx = mp.get_context("spawn")
-    tq, rq, stop_evt = ctx.Queue(), ctx.Queue(), ctx.Event()
-    procs = []
-    for _ in range(max(0, int(cpu_workers))):
-        p = ctx.Process(target=_worker_cpu,
-                        args=(tq, rq, stop_evt, server_dir, jian, cpu_threads),
-                        daemon=True, name="ocr-cpu")
-        p.start(); procs.append(p)
-    for _ in range(max(0, int(gpu_workers))):
-        p = ctx.Process(target=_worker_gpu,
-                        args=(tq, rq, stop_evt, server_dir, model_dir,
-                              det_batch, rec_batch, dll_dirs, gpu_threads, gpu_gather,
-                              int(vram_limit_mb or 0)),
-                        daemon=True, name="ocr-gpu")
-        p.start(); procs.append(p)
+    # ★ 2026-12-07 实测：从 pythonw 的 GUI 进程里 spawn 出来的 worker
+    #   12×cpu + 2×gpu 全部 exit=1、连初始化回话都没有（控制文件 stall 里有原文）。
+    #   在 GUI 宿主下改用线程：onnxruntime 推理会释放 GIL，实测仍能并行，
+    #   而且完全绕开 spawn 这套在 .pyw 主模块上的坑。
+    if use_threads is None:
+        try:
+            _mf = str(getattr(__import__("__main__"), "__file__", "") or "")
+        except Exception:                    # noqa: BLE001
+            _mf = ""
+        # 默认走进程（实测 12.67 张/秒 vs 线程 8.44）。之前 GUI 里 spawn 全 exit=1
+        # 的真正原因是子进程用的解释器缺 cv2/pyclipper，不是 spawn 本身有问题；
+        # 依赖已补齐，所以默认用进程。需要时可用 OCR_USE_THREADS=1 强制线程。
+        use_threads = (os.environ.get("OCR_USE_THREADS") == "1")
+        if os.environ.get("OCR_USE_THREADS") == "0":
+            use_threads = False
+
+    if use_threads:
+        import queue as _thq
+        import threading as _th
+        tq, rq = _thq.Queue(), _thq.Queue()
+        stop_evt = _th.Event()
+        procs = []
+        for _ in range(max(0, int(cpu_workers))):
+            th = _th.Thread(target=_worker_cpu, daemon=True, name="ocr-cpu",
+                            args=(tq, rq, stop_evt, server_dir, jian, cpu_threads))
+            th.start(); procs.append(th)
+        for _ in range(max(0, int(gpu_workers))):
+            th = _th.Thread(target=_worker_gpu, daemon=True, name="ocr-gpu",
+                            args=(tq, rq, stop_evt, server_dir, model_dir,
+                                  det_batch, rec_batch, dll_dirs, gpu_threads,
+                                  gpu_gather, int(vram_limit_mb or 0)))
+            th.start(); procs.append(th)
+        out["engine_mode"] = "threads"
+    else:
+        ctx = mp.get_context("spawn")
+        procs = []
+        tq, rq = ctx.Queue(), ctx.Queue()
+        stop_evt = ctx.Event()
+        for _ in range(max(0, int(cpu_workers))):
+            p = ctx.Process(target=_worker_cpu,
+                            args=(tq, rq, stop_evt, server_dir, jian, cpu_threads),
+                            daemon=True, name="ocr-cpu")
+            p.start(); procs.append(p)
+        for _ in range(max(0, int(gpu_workers))):
+            p = ctx.Process(target=_worker_gpu,
+                            args=(tq, rq, stop_evt, server_dir, model_dir,
+                                  det_batch, rec_batch, dll_dirs, gpu_threads, gpu_gather,
+                                  int(vram_limit_mb or 0)),
+                            daemon=True, name="ocr-gpu")
+            p.start(); procs.append(p)
+        out["engine_mode"] = "processes"
 
     # 排序已在起 worker 之前做完（见上面「准备阶段」）；这里只负责入队。
     t_workers = time.time()
@@ -648,7 +684,7 @@ def run(conn: sqlite3.Connection, pids=None, cap=None, force: bool = False,
                 p.join(timeout=2)
             except Exception:                 # noqa: BLE001
                 pass
-            if p.is_alive():
+            if hasattr(p, "is_alive") and p.is_alive():
                 try:
                     p.terminate()
                 except Exception:             # noqa: BLE001
