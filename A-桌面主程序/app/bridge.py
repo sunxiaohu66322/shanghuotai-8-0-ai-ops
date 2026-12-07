@@ -2908,12 +2908,42 @@ def v3_detail_ingest(pack_code: str = "", pids: list | None = None,
 #    · v3_release_many()     批量放行（拦住的勾一批，状态改回 imported）
 # ============================================================
 
+def _write_ocr_env() -> None:
+    """把「当前进程用的是哪个 Python、OCR 依赖齐不齐」写到 data\\ocr_env.json。
+
+    2026-12-07 踩过的坑：用系统 Python313 启动上货台（没有 cv2 / pyclipper），
+    引擎自检就变成「缺 python 包 cv2、pyclipper」，图片层整层 SKIP，
+    表现是 CPU 占用低、GPU 全程不动、19301 看不到任何东西。
+    这条信息必须落盘，让总管理页能一眼看出「解释器选错了」。
+    """
+    import importlib.util as _ilu
+    import json as _j
+    import sys as _sys
+    d = {"python": _sys.executable, "argv0": _sys.argv[0][:200] if _sys.argv else "",
+         "at": time.strftime("%Y-%m-%d %H:%M:%S")}
+    for m in ("cv2", "pyclipper", "numpy", "onnxruntime"):
+        try:
+            d[m] = bool(_ilu.find_spec(m))
+        except Exception:                 # noqa: BLE001
+            d[m] = False
+    d["ok"] = all(d.get(m) for m in ("cv2", "pyclipper", "numpy", "onnxruntime"))
+    try:
+        f = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                         "data", "ocr_env.json")
+        os.makedirs(os.path.dirname(f), exist_ok=True)
+        with open(f, "w", encoding="utf-8") as fh:
+            _j.dump(d, fh, ensure_ascii=False, indent=1)
+    except Exception:                     # noqa: BLE001
+        pass
+
+
 def v3_fine_preflight(pack_code: str = "") -> dict:
     """精筛开跑前的仪表盘 —— 全是**静态自检**，不下载、不 OCR、不改库。
 
     界面用它把「引擎到底能不能用、词表几条、这包几件」先打在日志里，
     免得跑到一半才发现引擎不可用。
     """
+    _write_ocr_env()
     def _do(m, c):
         out: dict = {"ok": True, "pack_code": pack_code}
         ids: list[int] = []

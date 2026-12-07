@@ -64,7 +64,8 @@ else:
 RUN_PYW = SRC_ROOT / "run.pyw"
 APP_DIR = SRC_ROOT / "app"
 PYW_CANDIDATES = [
-    Path(r"F:\pyenvs\douyin\Scripts\pythonw.exe"),         # 桌面快捷方式用的那个
+    Path(r"F:\pyenvs\douyin\Scripts\pythonw.exe"),
+Path(r"F:\pyenvs\douyin\Scripts\pythonw.exe"),         # 桌面快捷方式用的那个
     Path(sys.prefix) / "Scripts" / "pythonw.exe",
     Path(sys.prefix) / "pythonw.exe",
 ]

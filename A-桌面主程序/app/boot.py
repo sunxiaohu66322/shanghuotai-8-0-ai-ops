@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import sys
+import time
 from pathlib import Path
 
 APP_ID = "YG.ShangHuoTai.0.5.2"
@@ -124,6 +125,33 @@ def loading_tip():
         return None
 
 
+def _env_probe() -> None:
+    """启动即写 data/ocr_env.json：用的是哪个 Python、OCR 依赖齐不齐。
+
+    2026-12-07 实测事故：用系统 Python313 启动（缺 cv2/pyclipper），
+    图片层整层 SKIP，CPU 占用低、GPU 不动，而且界面上看不出来。
+    这里在**启动那一刻**就把事实落盘，总管理页（19301）能立刻显示。
+    """
+    try:
+        import importlib.util as ilu
+        import json
+        import sys
+        from pathlib import Path
+        d = {"python": sys.executable, "at": time.strftime("%Y-%m-%d %H:%M:%S")}
+        for m in ("cv2", "pyclipper", "numpy", "onnxruntime"):
+            try:
+                d[m] = bool(ilu.find_spec(m))
+            except Exception:              # noqa: BLE001
+                d[m] = False
+        d["ok"] = all(d.get(k) for k in ("cv2", "pyclipper", "numpy", "onnxruntime"))
+        root = Path(__file__).resolve().parent.parent
+        f = root / "data" / "ocr_env.json"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+    except Exception:                      # noqa: BLE001
+        pass
+
+
 def main() -> int:
     from PyQt6.QtGui import QIcon
     from PyQt6.QtWidgets import QApplication
@@ -147,6 +175,7 @@ def main() -> int:
     #   否则启动阶段的崩溃又会无声消失。见 app\crashguard.py 顶部说明。
     from . import crashguard
     _crash = crashguard.install()
+    _env_probe()
 
     from . import theme
     from .ui.main_window import MainWindow
@@ -157,6 +186,24 @@ def main() -> int:
     # 一旦设了显式 AppID 而快捷方式里没写同一个值，就会出现两个按钮。
     if not getattr(sys, "frozen", False):
         set_app_id()
+
+    # ★ 解释器兜底（2026-12-07）：依赖不全就别装成正常运行 ——
+    #   之前用系统 Python313 启动时，引擎整层 SKIP，界面看起来正常，
+    #   实际 CPU 18%、GPU 不动、看不出哪里错。这里直接弹窗并退出。
+    try:
+        import importlib.util as _ilu
+        _miss = [m for m in ("cv2", "pyclipper", "numpy", "onnxruntime")
+                 if _ilu.find_spec(m) is None]
+    except Exception:                          # noqa: BLE001
+        _miss = []
+    if _miss:
+        from PyQt6.QtWidgets import QApplication as _QA, QMessageBox as _MB
+        _a = _QA(sys.argv)
+        _MB.critical(None, "上货台 · 解释器不对",
+                     "当前解释器缺：%s\n\n这个窗口不能用来跑识别。\n"
+                     "请关闭后用桌面「上货台（源码版）」快捷方式启动。\n\n"
+                     "python = %s" % ("、".join(_miss), sys.executable))
+        return 2
 
     app = QApplication(sys.argv)
     app.setApplicationName("上货台")

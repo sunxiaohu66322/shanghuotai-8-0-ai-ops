@@ -8,6 +8,17 @@
 > 注：`raw.githubusercontent.com` 有 CDN 缓存，刚推完的几分钟内可能读到上一版；
 > 想确认最新版，请看仓库根本文件的**网页渲染**或 `/tags` 页（实时），或 `git show <tag>`。
 
+## v19 · 2026-12-07 18:47:21 +08:00 · 修复核心故障: 上货台曾用错解释器(Python313缺cv2/pyclipper)导致引擎整层SKIP、CPU18%、GPU不动; run.pyw加自纠正+启动依赖检查+env落盘; 19301显示解释器与依赖
+
+- 标签：`v19` ｜ 基线 commit（上一版）：`7d964bc61` ｜ 密钥终检：**0 命中** ｜ 纳入 **1301** 文件 / 排除 **1325**
+- 本版有意义的改动 **5** 项（A 新增 / M 修改 / D 删除 / R 改名）：
+  - `M` `A-桌面主程序/app/boot.py`
+  - `M` `A-桌面主程序/app/bridge.py`
+  - `M` `A-桌面主程序/app/ui/buildstamp.py`
+  - `M` `A-桌面主程序/run.pyw`
+  - `M` `B-微信小店适配器/data/overview.json`
+- 本版提交 SHA：`git rev-parse v19`；改动记录同步维护在 `VERSIONS.md` 与仓库 tags 页。
+
 ## v18 · 2026-12-07 17:33:24 +08:00 · 修复预读空转: 排序改库宽高/getsize(57.87s->1.48s)、plan去掉逐条isfile(14.5s->1.36s)、worker全员退出/60s零产出/180s无进展三种显式判死、begin事件补发、tab_fine预读四态进度；清理重复死代码
 
 - 标签：`v18` ｜ 基线 commit（上一版）：`657ebf5c2` ｜ 密钥终检：**0 命中** ｜ 纳入 **1301** 文件 / 排除 **1325**
