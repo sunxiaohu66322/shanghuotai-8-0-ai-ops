@@ -369,12 +369,14 @@ def run(conn: sqlite3.Connection, pids=None, cap=None, force: bool = False,
         return out
 
     meta = {}
-    for r in conn.execute(
-            "SELECT image_id, product_id, role, sequence, current_local_path, width, height"
-            " FROM v3_image WHERE image_id IN (%s)" % ",".join("?" * len(tasks)),
-            [int(x["image_id"]) for x in tasks]):
-        d = dict(r)
-        meta[int(d["image_id"])] = d
+    _ids = [int(x["image_id"]) for x in tasks]
+    for s0 in range(0, len(_ids), 400):        # 同样受 SQLite 999 参数上限约束
+        part = _ids[s0:s0 + 400]
+        for r in conn.execute(
+                "SELECT image_id, product_id, role, sequence, current_local_path, width, height"
+                " FROM v3_image WHERE image_id IN (%s)" % ",".join("?" * len(part)), part):
+            d = dict(r)
+            meta[int(d["image_id"])] = d
 
     _words = _images.build_words(conn)
     _wmeta = _images.words_meta(conn)

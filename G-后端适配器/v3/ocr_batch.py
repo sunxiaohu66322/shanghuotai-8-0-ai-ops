@@ -87,17 +87,33 @@ def plan(conn: sqlite3.Connection, pids=None, cap: dict | None = None,
     elif cap is None:
         cap = CAP
     where, args = "i.role IN ('main','carousel','detail','sku')", []
+    # ★ 2026-12-07 事故：1000 件商品时 `IN (?,?,…)` 有 1000 个参数，
+    #   SQLite 上限 999 → OperationalError: too many SQL variables
+    #   → 预读整个抛异常 → 退回逐件串行 → GPU 全程 0（用户看到的就是这个）。
+    #   这里按 400 一批查，再拼起来。
+    _SQL_CHUNK = 400
+    rows = []
+    base_where = where
     if pids:
         ids = [int(x) for x in pids]
         if not ids:
             return {"tasks": [], "groups": {}, "stat": {"planned": 0}}
-        where += " AND i.product_id IN (%s)" % ",".join("?" * len(ids))
-        args += ids
-
-    rows = conn.execute(
-        "SELECT i.image_id, i.product_id, i.role, i.sequence, i.current_local_path,"
-        " i.content_sha256, i.width, i.height"
-        " FROM v3_image i WHERE " + where + " ORDER BY i.product_id, i.image_id", args).fetchall()
+        for s0 in range(0, len(ids), _SQL_CHUNK):
+            part = ids[s0:s0 + _SQL_CHUNK]
+            rows += conn.execute(
+                "SELECT i.image_id, i.product_id, i.role, i.sequence, i.current_local_path,"
+                " i.content_sha256, i.width, i.height"
+                " FROM v3_image i WHERE " + base_where +
+                " AND i.product_id IN (%s)" % ",".join("?" * len(part)) +
+                " ORDER BY i.product_id, i.image_id", part).fetchall()
+        rows.sort(key=lambda r: (r["product_id"] if hasattr(r, "keys") else r[1],
+                                 r["image_id"] if hasattr(r, "keys") else r[0]))
+    else:
+        rows = conn.execute(
+            "SELECT i.image_id, i.product_id, i.role, i.sequence, i.current_local_path,"
+            " i.content_sha256, i.width, i.height"
+            " FROM v3_image i WHERE " + base_where + " ORDER BY i.product_id, i.image_id",
+            args).fetchall()
 
     # 每件每角色限量
     # ★ 存在性检查：**不再逐张 os.path.isfile**。实测 5.4 万行走 isfile 要 14.52 秒
@@ -110,7 +126,15 @@ def plan(conn: sqlite3.Connection, pids=None, cap: dict | None = None,
     used: dict[tuple, int] = {}
     picked: list[dict] = []
     for r in rows:
-        d = dict(r) if not isinstance(r, dict) else r
+        if isinstance(r, dict):
+            d = dict(r)
+        else:
+            try:
+                d = {k: r[k] for k in r.keys()}
+            except Exception:            # 连接没设 row_factory 时是 tuple
+                d = dict(zip(("image_id", "product_id", "role", "sequence",
+                              "current_local_path", "content_sha256", "width", "height"),
+                             tuple(r)))
         path = d.get("current_local_path") or ""
         if not path:
             continue

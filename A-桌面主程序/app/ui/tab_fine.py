@@ -1166,6 +1166,10 @@ class FineStepTab(StepTab):
         self.pb.setValue(0)
         self.pb.setFormat("%v/%m 件")
         self.lb_prog.setText("已处理 0/%d · 正在启动引擎…" % nmax)
+        try:
+            self._t_start = time.time()
+        except Exception:                    # noqa: BLE001
+            self._t_start = None
 
         par_w, par_t = (0, 2) if not self.cb_par.isChecked() else _pick_par()
         if par_w:
@@ -1415,6 +1419,44 @@ class FineStepTab(StepTab):
         title = str(_ev(ev, "title", ""))
         if title:
             parts.append(title[:40])
+
+        # ★ 2026-12-07 主人：「跑到哪个商品、进度多少都看不到，只有一根进度条」。
+        #   这里在「开始处理某件」时就把当前商品名与累计数刷到进度文字上。
+        try:
+            if kind in ("product_begin", "product_start"):
+                _imgs = _ev(ev, "images", _ev(ev, "imgs", ""))
+                self.lb_prog.setText(
+                    "正在处理 第 %s/%s 件 · %s 张图 · %s"
+                    % (i if i != "" else "?", n if n != "" else "?", _imgs,
+                       (title or str(pid))[:34]))
+            elif kind in ("product_done", "product_end", "item_done"):
+                _secs = 0.0
+                try:
+                    _secs = float(_ev(ev, "sec", _ev(ev, "ms", 0)) or 0)
+                    if _secs > 1000:
+                        _secs = _secs / 1000.0
+                except Exception:            # noqa: BLE001
+                    _secs = 0.0
+                _done = _as_int(i if i != "" else 0, 0)
+                _rate = (_done / max(1e-6, (self._t_start and (time.time() - self._t_start) or 1))) \
+                    if getattr(self, "_t_start", None) else 0
+                _eta = ""
+                if _rate and n != "":
+                    try:
+                        _left = (int(n) - _done) / _rate
+                        if _left > 0:
+                            _eta = " · 预计剩 %d 分钟" % int(_left // 60)
+                    except Exception:        # noqa: BLE001
+                        _eta = ""
+                self.lb_prog.setText(
+                    "已处理 %s/%s 件 · 通过 %s · 拦住 %s · 待复核 %s · %.1f 件/分%s"
+                    % (i if i != "" else "?", n if n != "" else "?",
+                       self._acc.get("pass", 0) if hasattr(self, "_acc") else 0,
+                       self._acc.get("block", 0) if hasattr(self, "_acc") else 0,
+                       self._acc.get("pending", 0) if hasattr(self, "_acc") else 0,
+                       _rate * 60, _eta))
+        except Exception:                    # noqa: BLE001
+            pass
         msg = str(_ev(ev, "msg", ""))
         if msg and not title:
             parts.append(msg[:180])
