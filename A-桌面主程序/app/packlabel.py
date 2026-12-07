@@ -228,15 +228,33 @@ def choose_default(items: list, *, ready_only: bool = True) -> str:
     return str(top.get("pack_code") or top.get("code") or "")
 
 
-def stamp_label(label: str) -> str:
-    """给数据包名补上「操作时间」，让同名批次可区分。
+def stamp_label(label: str, when=None) -> str:
+    """把「操作日期 + 时间」放到最前面，源批次放括号里。
 
-    主人口径（2026-12-07）：每筛选一次都要生成新的筛选后包，
-    名字里不带时间的话，下拉里一堆「11-13 第1批 · 筛选后」根本选不清。
-    形如：`11-13 第1批 · 筛选后 18:42`
+    主人口径（2026-12-07）：筛选后包要一眼看出是**哪天**做的，光有 mm-dd 批次不准
+    ——源包是 11-14 导的、今天 12-07 筛的，名字却写 11-14，找今天的包根本找不到。
+    形如：`12-07 23:21 · 筛选后（11-14 第1批）`
     """
     import time as _t
     s = str(label or "").strip()
-    if not s:
-        s = now_md()
-    return "%s %s" % (s, _t.strftime("%H:%M"))
+    t = when or _t.localtime()
+    day = _t.strftime("%m-%d", t)
+    hm = _t.strftime("%H:%M", t)
+    # 从原标签里拆出「阶段」和「源批次」
+    stage, src = "筛选后", ""
+    if "·" in s:
+        head, tail = s.split("·", 1)
+        tail = tail.strip()
+        if tail.startswith("筛选后"):
+            stage = tail.replace("筛选后", "").strip() or "筛选后"
+            stage = "筛选后"
+        if "第" in head and "批" in head:
+            src = head.strip()
+        else:
+            src = head.strip()
+    elif s:
+        src = s
+    out = "%s %s · %s" % (day, hm, stage)
+    if src:
+        out += "（%s）" % src
+    return out
