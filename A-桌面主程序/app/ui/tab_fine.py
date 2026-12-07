@@ -1243,42 +1243,6 @@ class FineStepTab(StepTab):
         if _stage.startswith("ocr_batch"):
             self._prefetch_ev(_stage, ev)
             return
-        stage = str(ev.get("stage") or "").lower()
-        if stage.startswith("ocr_batch"):
-            # 预读阶段：进度条按「图片张数」走，别再显示 0/N 件
-            if stage in ("ocr_batch_pre", "ocr_batch_begin"):
-                _n = _as_int(_ev(ev, "planned", _ev(ev, "total", 0)), 0) or _as_int(ev.get("total"), 0)
-                self._pre_n = _n
-                self.pb.setVisible(True)
-                self.pb.setRange(0, _n or 1)
-                self.pb.setValue(0)
-                self.pb.setFormat("%v/%m 张")
-                self.lb_prog.setText("预读图 0/%d 张 · 正在启动 %s 个 worker…"
-                                     % (_n, ev.get("workers") or ""))
-                self.log("▶ 预读开始：%d 张唯一图（%s）" % (_n, ev.get("title") or ""))
-                return
-            if stage == "ocr_batch_tick":
-                _d = _as_int(_ev(ev, "done", 0), 0)
-                _p = _as_int(_ev(ev, "planned", 0), 0) or getattr(self, "_pre_n", 0)
-                _s = float(_ev(ev, "seconds", 0) or 0)
-                _rate = (_d / _s) if _s > 0 else 0
-                _left = ((_p - _d) / _rate) if _rate > 0 else 0
-                self.pb.setRange(0, _p or 1)
-                self.pb.setValue(_d)
-                self.lb_prog.setText("预读图 %d/%d 张（CPU %s · GPU %s）· %.1f 张/秒 · 剩约 %d 分钟"
-                                     % (_d, _p, _ev(ev, "cpu", 0), _ev(ev, "gpu", 0),
-                                        _rate, int(_left // 60)))
-                return
-            if stage == "ocr_batch_done":
-                _d = _as_int(_ev(ev, "done", 0), 0)
-                self.log("✓ 预读完成：%d 张，成功 %s / 失败 %s，用时 %.1f 分钟"
-                         % (_d, _ev(ev, "ok_images", 0), _ev(ev, "failed", 0),
-                            float(_ev(ev, "seconds", 0) or 0) / 60.0))
-                self.pb.setRange(0, self._total_n or 1)
-                self.pb.setValue(0)
-                self.pb.setFormat("%v/%m 件")
-                self.lb_prog.setText("预读完成，开始逐件判定…")
-                return
         kind = str(ev.get("kind") or ev.get("type") or "").lower()
         if kind == "start":
             n = _as_int(_ev(ev, "n"), 0)

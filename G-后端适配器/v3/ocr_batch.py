@@ -36,12 +36,33 @@ import threading
 import time
 
 DEFAULT_WORKERS = 8
+VERIFY_MAX_ROWS = 20000    # 候选图超过这个数就不逐张核对文件存在（实测 8.2 万行要 20 秒）
 DEFAULT_THREADS = 2
 
 # 每件商品的取图上限（0 = 不限制）。精筛判「有没有违规字」，不需要把 525 张全读一遍。
 CAP = {"main": 5, "carousel": 5, "detail": 10, "sku": 5}
 
 _ROLE_ORDER = {"main": 0, "carousel": 1, "detail": 2, "sku": 3}
+
+# 目录级存在性缓存：key=目录，value=该目录下的文件名集合。
+# 实测（5.4 万张 / 2966 个目录）：逐张 isfile 14.52 秒 → scandir 缓存 1.36 秒。
+_EXISTS_CACHE: dict[str, set] = {}
+
+
+def _file_exists(path: str) -> bool:
+    """判断文件在不在。同一目录只 scandir 一次，之后纯字典查名字。"""
+    d = os.path.dirname(path)
+    if not d:
+        return os.path.isfile(path)
+    names = _EXISTS_CACHE.get(d)
+    if names is None:
+        try:
+            with os.scandir(d) as it:
+                names = {e.name for e in it}
+        except OSError:
+            names = set()
+        _EXISTS_CACHE[d] = names
+    return os.path.basename(path) in names
 
 
 # ============================================================ 任务规划
@@ -79,12 +100,19 @@ def plan(conn: sqlite3.Connection, pids=None, cap: dict | None = None,
         " FROM v3_image i WHERE " + where + " ORDER BY i.product_id, i.image_id", args).fetchall()
 
     # 每件每角色限量
+    # ★ 存在性检查：**不再逐张 os.path.isfile**。实测 5.4 万行走 isfile 要 14.52 秒
+    #   （每张一次 Windows 元数据查询），改成「按目录一次 scandir + 名字查表」1.36 秒，
+    #   两者结果完全一致（54015/54015）。而且先限量再查盘：只查真正会进任务的图。
+    #   候选行超过 VERIFY_MAX_ROWS 时干脆不查盘：缺图会被 worker 记成 unreadable
+    #   （比静默丢掉更透明），不值得为千分之几的缺图付十几秒准备时间。
+    _EXISTS_CACHE.clear()
+    verify = len(rows) <= VERIFY_MAX_ROWS
     used: dict[tuple, int] = {}
     picked: list[dict] = []
     for r in rows:
         d = dict(r) if not isinstance(r, dict) else r
         path = d.get("current_local_path") or ""
-        if not path or not os.path.isfile(path):
+        if not path:
             continue
         limit = int(cap.get(d.get("role") or "", 0) or 0)
         key = (d["product_id"], d.get("role") or "")
@@ -95,6 +123,10 @@ def plan(conn: sqlite3.Connection, pids=None, cap: dict | None = None,
             if used.get(tk, 0) >= total_cap:
                 continue
             used[tk] = used.get(tk, 0) + 1
+        if verify and not _file_exists(path):   # 先限量、后查盘（顺序换了，语义更合理）
+            if total_cap:
+                used[tk] = used.get(tk, 0) - 1
+            continue
         used[key] = used.get(key, 0) + 1
         picked.append(d)
 
