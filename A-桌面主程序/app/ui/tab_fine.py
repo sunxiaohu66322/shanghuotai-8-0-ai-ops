@@ -406,7 +406,7 @@ class FineStepTab(StepTab):
         self.cb_gpu = QCheckBox("🖥 GPU 一起跑")
         self.cb_gpu.setChecked(True)
         self.cb_gpu.setToolTip("CPU 与显卡同时识别（共享队列，谁快谁多干）。\n"
-                               "实测 40 件商品：CPU 12 进程 10.0 张/秒 → 加 GPU 16.5 张/秒（1.64 倍）。\n"
+                               "实测 40 件商品（1141 张）：CPU 12 进程 10.1 张/秒 → 加 2 个 GPU worker 19.7 张/秒（1.96 倍）。\n"
                                "显存不足会自动降批次；GPU 不可用时自动只用 CPU。")
         bar.addWidget(self.cb_gpu)
 
@@ -1144,7 +1144,7 @@ class FineStepTab(StepTab):
         self.worker = FineWorker(targets, code, wi, wd, lim, wa,
                                  prefetch_workers=par_w, prefetch_threads=par_t)
         self.worker.prefetch_mode = "hybrid" if use_gpu else "cpu"
-        self.worker.prefetch_gpu = 1 if use_gpu else 0
+        self.worker.prefetch_gpu = 2 if use_gpu else 0
         if use_gpu:
             self.log("🖥 CPU %d 进程 + GPU 共享队列（实测比纯 CPU 快约 1.6 倍）" % par_w)
         self.worker.ev.connect(self._apply_event)

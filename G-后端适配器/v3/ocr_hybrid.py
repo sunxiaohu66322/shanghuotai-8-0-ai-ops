@@ -236,7 +236,7 @@ def run(conn: sqlite3.Connection, pids=None, cap=None, force: bool = False,
         only_missing: bool = True,
         cpu_workers: int = 12, gpu_workers: int = 1,
         cpu_threads: int = 1, gpu_threads: int = 4,
-        det_batch: int = 16, rec_batch: int = 64, gpu_gather: int = 16,
+        det_batch: int = 8, rec_batch: int = 32, gpu_gather: int = 16,
         server_dir: str = "", jian: str = "", model_dir: str = "",
         dll_dirs: list | None = None, chunk: int = DEFAULT_CHUNK,
         progress=None, should_stop=None) -> dict:

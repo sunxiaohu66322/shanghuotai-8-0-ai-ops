@@ -530,7 +530,7 @@ def fine_screen(c: sqlite3.Connection, pids: Iterable[int] | None = None,
                 fetch_host: str = "", fetch_force: bool = False,
                 prefetch_workers: int = 0, prefetch_threads: int = 2,
                 prefetch_cap=None, prefetch_mode: str = "cpu",
-                prefetch_gpu: int = 1, prefetch_gpu_gather: int = 32) -> dict:
+                prefetch_gpu: int = 2, prefetch_gpu_gather: int = 24) -> dict:
     """精筛：文本规则 + **图片层** + **详情层**，三层结论合成一次判定。
 
     ── 上限口径（2026-10-22 改：默认全量，不再有隐形名额）──────────────
